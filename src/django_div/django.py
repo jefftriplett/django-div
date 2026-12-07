@@ -86,6 +86,20 @@ def _component_parameters(component: Component) -> frozenset[str] | None:
         signature = inspect.signature(component)
     except (TypeError, ValueError):
         return None
+    for name, parameter in signature.parameters.items():
+        if (
+            parameter.kind is inspect.Parameter.POSITIONAL_ONLY
+            and parameter.default is inspect.Parameter.empty
+        ):
+            # A context is passed by name, so nothing can ever fill this.
+            # Said here, naming the component, rather than left to surface
+            # as a missing-argument error from inside the call.
+            label = getattr(component, "__qualname__", None) or repr(component)
+            raise TypeError(
+                f"component {label}() requires the positional-only parameter "
+                f"{name!r}, which a template context cannot fill; make it an "
+                f"ordinary parameter or give it a default"
+            )
     if any(
         parameter.kind is inspect.Parameter.VAR_KEYWORD
         for parameter in signature.parameters.values()
@@ -111,7 +125,8 @@ def render_component(component: Component, *, context: dict[str, Any]) -> str:
     names its parameters receives only those, so Django's context
     processors can add ``user``, ``perms``, and friends without breaking
     every component signature. Plain returns are escaped; HtmlItem results
-    and objects implementing __html__ retain their trusted markup.
+    and objects implementing __html__ retain their trusted markup; and None
+    renders as nothing, the way a None child does.
     """
     # Cache ordinary functions only: callable instances can be unhashable or
     # expose a signature that changes with their state.
@@ -127,6 +142,8 @@ def render_component(component: Component, *, context: dict[str, Any]) -> str:
     )
 
     result = component(**accepted)
+    if result is None:
+        return ""
     return (
         result.render() if isinstance(result, HtmlItem) else conditional_escape(result)
     )
@@ -179,13 +196,28 @@ class DjangoDivTemplates(BaseEngine):
         )
 
     def get_template(self, template_name: str) -> Template:
-        module_path, _, attribute = template_name.rpartition(".")
-        if not module_path:
+        # Django asks every engine in turn, so most names that arrive here
+        # are file paths meant for another one ("admin/base.html",
+        # "../base.html"). Anything that is not a dotted path of identifiers
+        # is answered without an import: import_module would read a leading
+        # dot as a relative import and raise TypeError, which is not the
+        # exception that sends Django on to the next engine.
+        parts = template_name.split(".")
+        if len(parts) < 2 or not all(part.isidentifier() for part in parts):
             raise TemplateDoesNotExist(template_name, backend=self)
+        module_path, attribute = ".".join(parts[:-1]), parts[-1]
         try:
-            component = getattr(import_module(module_path), attribute)
-        except (ImportError, AttributeError) as exc:
+            module = import_module(module_path)
+        except ModuleNotFoundError as exc:
+            # Only the module the name points at being absent means "no such
+            # template". A missing dependency inside that module is a broken
+            # component, and reporting it as a wrong template name hides the
+            # one line of the traceback that says what to install.
+            missing = exc.name or ""
+            if module_path != missing and not module_path.startswith(f"{missing}."):
+                raise
             raise TemplateDoesNotExist(template_name, backend=self) from exc
+        component = getattr(module, attribute, None)
         if not callable(component):
             raise TemplateDoesNotExist(template_name, backend=self)
         return Template(component, self)

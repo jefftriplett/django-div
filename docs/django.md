@@ -118,11 +118,23 @@ That second case matters. Context processors add `request`, `user`, `perms`,
 and more to every render; without the filtering, adding one would break every
 component signature at once.
 
+A context is passed by name, so a required positional-only parameter
+(`def page(title, /)`) can never be filled and raises a `TypeError` that
+says so. A component that returns `None` renders as an empty string, the
+way a `None` child renders nothing.
+
 ### Incremental adoption
 
 A component that can't be resolved raises `TemplateDoesNotExist`, so Django's
 loader falls through to the next engine. Ordinary `.html` templates keep
 working, and you can convert one view at a time.
+
+"Can't be resolved" means the name does not lead anywhere: it is not a
+dotted path of identifiers (`admin/base.html`, `../base.html`), the module
+it names is not there, or the attribute is missing or not callable. A
+module that is there and fails while importing, say on a dependency that is
+not installed, is a broken component, and that error is raised as it is
+rather than reported as a missing template.
 
 !!! warning "Template names are import paths"
 
