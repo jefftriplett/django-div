@@ -150,7 +150,16 @@ from_html("<p>hi</p>")    # P(...), not Html(Body(P(...)))
 ```
 
 If the source really does contain `<html>`, `<head>`, or `<body>`, those are
-kept.
+kept, each on its own account: a fragment that writes `<body class="x">` gets
+its `<body>` back without an `<html>` around it.
+
+```python
+parse('<body class="x"><p>hi</p></body>')   # [Body(...)]
+```
+
+Only a real start tag counts. The name turning up in a comment, in a
+script, in text, or at the front of a custom element (`<body-x>`) is not
+the document asking for a wrapper.
 
 ## Whitespace
 
@@ -164,6 +173,22 @@ from_html("<p><b>a</b> <b>b</b></p>")
 
 from_html("<div>\n    <p>one</p>\n    <p>two</p>\n</div>")
 # <div><p>one</p> <p>two</p></div>  indentation collapsed
+```
+
+Whitespace here means what HTML means by it: space, tab, and the line
+breaks. A non-breaking space is content and is never collapsed or dropped.
+
+```python
+from_html("<p>&nbsp;</p>")              # <p>\xa0</p>
+```
+
+An element holding nothing but spaces keeps one of them, because between
+two words it is the word break. With a line break in it, it is an empty
+element that happened to be indented, and stays empty.
+
+```python
+from_html("<p>a<span> </span>b</p>")    # <p>a<span> </span>b</p>
+from_html("<ul>\n</ul>")                # <ul></ul>
 ```
 
 Inside `pre` and `textarea`, whitespace is significant and kept verbatim.
@@ -181,6 +206,15 @@ parse("<!DOCTYPE html><!--note--><p>hi</p>")
 `Doctype.content` is what follows `<!DOCTYPE`: `"html"` for modern
 documents, or the full legacy identifier string when parsing old markup.
 
+HTML has no processing instructions or CDATA sections, and the standard
+reads both as comments. So does every backend here, the standard library
+parser included:
+
+```python
+parse("<?php echo 1 ?>")
+# [Comment(content='?php echo 1 ?')]
+```
+
 ## Limits
 
 Parsing is a tree conversion, not a browser. A few things to expect:
@@ -189,6 +223,11 @@ Parsing is a tree conversion, not a browser. A few things to expect:
   `&` and is re-escaped on render. The output is equivalent, not identical.
 - Attribute order follows the source, but duplicate attributes are collapsed
   by the parser before django-div sees them.
+- Attribute names come back as written, underscores included: `data_x`
+  stays `data_x`. The one exception is a name that could not be written
+  back at all. A tokenizer reads `a"b` out of `<div a"b=1>` as a name, and
+  rendering refuses names like it, so parsing drops the attribute rather
+  than return a tree that cannot be rendered.
 - Malformed markup is repaired according to whichever backend is in use, so
   round-tripping broken HTML gives you the repaired version.
 - Attribute names come back lowercased, because that is what an HTML parser

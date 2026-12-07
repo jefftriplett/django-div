@@ -239,3 +239,13 @@ def test_non_ascii_is_not_mangled():
     tag = JsonLd({"name": "Ada Lovelace — 日本語"})
     assert "日本語" in str(tag)
     assert payload(tag)["name"] == "Ada Lovelace — 日本語"
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_json_ld_refuses_floats_that_are_not_json(value):
+    # json.dumps writes these as NaN and Infinity, which JSON.parse rejects
+    # along with everything else in the payload. JsonScript already raised.
+    with pytest.raises(ValueError, match="not JSON compliant"):
+        render_json_ld({"x": value})
+    with pytest.raises(ValueError, match="not JSON compliant"):
+        JsonLd({"x": [1.5, value]})

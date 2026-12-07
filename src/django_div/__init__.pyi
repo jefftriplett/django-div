@@ -16,6 +16,7 @@ BUILTIN_TAGS: frozenset[str]
 DEPRECATED_ELEMENTS: frozenset[str]
 DOCUMENT_ELEMENTS: frozenset[str]
 EXPERIMENTAL_ELEMENTS: frozenset[str]
+HTML_WHITESPACE: str
 ITEM_CLASSES: dict[str, type[HtmlItem]]
 JSON_LD_ESCAPES: dict[int, str]
 PARSERS: tuple[str, ...]
@@ -100,10 +101,6 @@ class Tag(_Container):
     def is_raw_text(self) -> bool: ...
     @property
     def is_void(self) -> bool: ...
-    @classmethod
-    def model_validate(cls, obj: Any, **kwargs: Any) -> Tag: ...
-    @classmethod
-    def model_validate_json(cls, json_data: str | bytes, **kwargs: Any) -> Tag: ...
     def render_raw_text(self) -> str: ...
     def __call__(self, *children: Any) -> Tag: ...
     def with_attrs(self, /, **attrs: Any) -> Tag: ...
@@ -597,6 +594,7 @@ __all__ = [
     "H4",
     "H5",
     "H6",
+    "HTML_WHITESPACE",
     "Head",
     "Header",
     "Hgroup",
