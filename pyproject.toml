@@ -104,6 +104,12 @@ testpaths = ["tests"]
 pythonpath = ["."]
 filterwarnings = ["error::DeprecationWarning"]
 
+# Ruff formats the Python blocks inside Markdown too, when it is handed a
+# Markdown file. The lint hook only hands it Python, so a bare `ruff format`
+# and CI would disagree about the docs; this keeps both to the code.
+[tool.ruff]
+extend-exclude = ["*.md"]
+
 [tool.ruff.lint]
 select = [
     "E",    # pycodestyle

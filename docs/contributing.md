@@ -30,7 +30,7 @@ group: pytest, ruff, prek, Django, and both parser backends.
 | `just lock` | Refresh `uv.lock` |
 | `just bump` | Raise the CalVer version and tag it |
 | `just bump-dry` | The same, printed rather than applied |
-| `just release` | Bump, relock, and push the tag |
+| `just release` | Lint, bump, relock, test, and push the tag |
 
 ```console
 just test -k parse -x
@@ -151,9 +151,11 @@ just bump-dry
 just release
 ```
 
-`just release` bumps the version, commits, refreshes `uv.lock`, amends the
-lock file into the same commit, re-creates the tag over it, and pushes the
-commit with its tag.
+`just release` runs the lint hooks, bumps the version, commits, refreshes
+`uv.lock`, runs the tests against the bumped tree, amends the lock file into
+the same commit, re-creates the tag over it, and pushes the commit with its
+tag. If the tests fail, nothing is pushed, and the recipe prints the command
+that undoes the local bump.
 
 The tag is what publishes. `.github/workflows/release.yml` matches a
 `YYYY.M.N` tag, runs the tests, builds the sdist and the wheel, and uploads

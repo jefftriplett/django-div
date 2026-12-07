@@ -37,13 +37,21 @@
 @lock:
 	uv lock
 
-# bump the CalVer version, relock, and push the tag; CI publishes to PyPI
+# bump the CalVer version, relock, test, and push the tag; CI publishes to PyPI
 release *ARGS:
 	#!/usr/bin/env bash
 	set -euo pipefail
+	just lint
 	just bump {{ ARGS }}
 	just lock
 	version="$(grep -m1 '^current_version' pyproject.toml | cut -d'"' -f2)"
+	# After the bump, because the changelog check reads the new version, and
+	# before the push, because a tag that fails in CI is public and unpublished.
+	if ! just test; then
+		echo "tests failed on $version: nothing was pushed." >&2
+		echo "undo the bump with: git tag -d $version && git reset --hard HEAD~1" >&2
+		exit 1
+	fi
 	git add uv.lock
 	git commit --amend --no-edit
 	git tag -d "$version"
