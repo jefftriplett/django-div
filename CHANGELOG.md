@@ -5,6 +5,87 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 
 ## Unreleased
 
+### Security
+
+- A `Comment` whose content held an odd run of hyphens, such as `--->`,
+  rendered with `-->` intact, so the comment ended there and the rest of the
+  content became live markup. Every hyphen followed by another now gets a
+  space after it, whatever the length of the run.
+  ([#22](https://github.com/jefftriplett/django-div/issues/22))
+- Tag names are checked like attribute names. `Tag()`, `tag_class()`, and
+  loading a dump raise on a name that could not be written back as one
+  (`"p><script>"`, `"div onclick=x"`), and rendering checks again. The new
+  `TAG_NAME_RE` is the rule. ([#23](https://github.com/jefftriplett/django-div/issues/23))
+
+### Changed
+
+- Loading a dump never goes through a constructor. A constructor's keywords
+  are always attributes, so `Div(tag="v", attrs="w")` renders both instead
+  of being taken for a payload, and `Div(**tree.model_dump())` no longer
+  rebuilds a tree: use `Tag.model_validate()`. ([#30](https://github.com/jefftriplett/django-div/issues/30))
+- `attrs` renders as it is stored. Names are normalized where they arrive
+  as Python keywords (constructors, `with_attrs()`, the search methods) and
+  nowhere else, so `tag.attrs["data_x"] = 1` renders `data_x`. ([#24](https://github.com/jefftriplett/django-div/issues/24))
+- The leaf classes declare `type` without a default, so it survives
+  `model_dump(exclude_defaults=True)`. Constructors still fill it in.
+  `HtmlItem()` on its own is refused. ([#30](https://github.com/jefftriplett/django-div/issues/30))
+- `to_markdown()` keeps document order inside a list item and renders its
+  blocks as blocks: a second paragraph is no longer joined onto the first,
+  and text after a nested list comes after it. ([#40](https://github.com/jefftriplett/django-div/issues/40))
+- `DjangoDivTemplates` only treats a name as missing when it leads nowhere.
+  An `ImportError` raised inside a component's own module now propagates
+  instead of becoming `TemplateDoesNotExist`. ([#34](https://github.com/jefftriplett/django-div/issues/34))
+- `just release` runs the lint hooks before the bump and the tests after
+  it, and pushes nothing if they fail. ([#43](https://github.com/jefftriplett/django-div/issues/43))
+- The release workflow no longer restores the uv cache, and both workflows
+  check out without persisting credentials. ([#42](https://github.com/jefftriplett/django-div/issues/42))
+- `ruff format` leaves Markdown alone, so `just ruff` and the lint hook
+  agree. ([#41](https://github.com/jefftriplett/django-div/issues/41))
+
+### Fixed
+
+- `parse()` keeps underscores in attribute names; `data_foo` used to come
+  back as `data-foo`. ([#24](https://github.com/jefftriplett/django-div/issues/24))
+- `parse()` treats only HTML whitespace as blank. A non-breaking space
+  between or inside elements is content and is kept. The new
+  `HTML_WHITESPACE` is the set. ([#25](https://github.com/jefftriplett/django-div/issues/25))
+- `parse()` keeps one space for an element holding only spaces, so
+  `a<span> </span>b` no longer joins its words. ([#26](https://github.com/jefftriplett/django-div/issues/26))
+- `parse()` judges `<html>`, `<head>`, and `<body>` one at a time, from real
+  start tags. A mention in a comment, script, or text, or a custom element
+  like `<body-x>`, no longer brings back the wrappers a parser invented.
+  ([#27](https://github.com/jefftriplett/django-div/issues/27))
+- `parse()` drops attribute names that cannot be rendered, rather than
+  return a tree that raises on `str()`. ([#28](https://github.com/jefftriplett/django-div/issues/28))
+- Under `html.parser`, processing instructions, CDATA sections, and
+  declarations are comments, as they are under lxml and html5lib, instead
+  of text on the page. ([#29](https://github.com/jefftriplett/django-div/issues/29))
+- A dump loads back whichever defaults it leaves out. A payload with no
+  `attrs` key was read as HTML attributes named `tag` and `children`.
+  ([#30](https://github.com/jefftriplett/django-div/issues/30))
+- `JsonLd` and `render_json_ld()` raise on `NaN` and the infinities, as
+  `JsonScript` already did, instead of writing invalid JSON. ([#31](https://github.com/jefftriplett/django-div/issues/31))
+- A model field declared as `Tag` or `HtmlItem` dumps the whole tree and
+  validates back to the original element classes. ([#32](https://github.com/jefftriplett/django-div/issues/32))
+- Loading refuses a child with an unknown `type` and children on a void
+  element, both of which used to vanish on render. ([#33](https://github.com/jefftriplett/django-div/issues/33))
+- `DjangoDivTemplates.get_template()` raises `TemplateDoesNotExist`, not
+  `TypeError`, for names such as `../base.html`, and no longer tries to
+  import a name that is not a dotted path. ([#35](https://github.com/jefftriplett/django-div/issues/35))
+- A component returning `None` renders as an empty string, and one with a
+  required positional-only parameter raises a `TypeError` naming it.
+  ([#36](https://github.com/jefftriplett/django-div/issues/36))
+- `to_markdown()` renders consecutive inline children of a container as one
+  paragraph rather than one per node, and a `<br>` among them as a hard
+  break. ([#37](https://github.com/jefftriplett/django-div/issues/37), [#40](https://github.com/jefftriplett/django-div/issues/40))
+- `to_markdown()` counts from 1 when an `<ol start>` is not a number.
+  ([#38](https://github.com/jefftriplett/django-div/issues/38))
+- `to_markdown()` escapes link text, destinations, and titles where they
+  would end early. ([#39](https://github.com/jefftriplett/django-div/issues/39))
+- `to_markdown()` indents code blocks, quotes, and further paragraphs under
+  their list item instead of falling back to HTML. ([#40](https://github.com/jefftriplett/django-div/issues/40))
+- `scripts/gen_llms.py` imports `tomllib` directly. ([#44](https://github.com/jefftriplett/django-div/issues/44))
+
 ## 2026.10.1 - 2026-10-13
 
 ### Changed
