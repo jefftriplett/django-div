@@ -26,6 +26,13 @@ Tag("div", tag="value")     # <div tag="value"></div>
 Tag(_tag="div")             # TypeError
 ```
 
+A tag name cannot be escaped, so it is checked instead: it has to start
+with an ASCII letter and hold no whitespace, `/`, `>`, or NUL, which is
+`TAG_NAME_RE`. `Tag("p><script>", ...)` and `tag_class("x onload=...")`
+raise `ValueError`, and rendering checks again, because `tag` is a plain
+field that validation or assignment can set without a constructor. Never
+build a tag name from user input all the same.
+
 Tests enforce both halves across every element class, so this stays true.
 
 ## Items
@@ -219,8 +226,9 @@ declaration early, so rendering refuses it.
 ### `Comment`
 
 `Comment(content="note")` renders `<!--note-->`. Comment syntax rules are
-neutralized on render: `--` becomes `- -`, a leading `>`/`->` and a trailing
-`-` are padded with a space. HTML5 would otherwise read the comment as
+neutralized on render: a hyphen followed by another gets a space after it,
+so `--` becomes `- -` and `--->` becomes `- - ->`, and a leading `>`/`->`
+and a trailing `-` are padded with a space. HTML5 would otherwise read the comment as
 closed early and parse the remainder as live markup.
 
 ## Functions
@@ -297,6 +305,7 @@ turn up in tracebacks, not because a caller should need them.
 | `PRE_ELEMENTS` | `pre`, `textarea` |
 | `DOCUMENT_ELEMENTS` | `html`, `head`, `body` |
 | `ATTR_NAME_RE` | What a rendered attribute name may look like |
+| `TAG_NAME_RE` | What a tag name may look like |
 | `JSON_LD_ESCAPES` | Rewrites applied to JSON going inside a `<script>` |
 | `PARSERS` | Parser preference order |
 

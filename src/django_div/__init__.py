@@ -42,6 +42,7 @@ __all__ = [
     "PRE_ELEMENTS",
     "RAW_TEXT_ELEMENTS",
     "TAG_CLASSES",
+    "TAG_NAME_RE",
     "VOID_ELEMENTS",
     "Comment",
     "DeprecatedElementWarning",
@@ -119,6 +120,9 @@ EXPERIMENTAL_ELEMENTS = frozenset(
 #: Keys Pydantic passes back when it re-validates a serialized Tag.
 FIELD_KEYS = frozenset({"attrs", "children", "tag", "type"})
 
+#: A hyphen with another right behind it, for Comment: see its __str__.
+HYPHEN_RUN_RE = re.compile(r"-(?=-)")
+
 #: Discriminator value -> class, for rebuilding leaves from a dump.
 ITEM_CLASSES: dict[str, type[HtmlItem]] = {}
 
@@ -149,6 +153,14 @@ RAW_TEXT_ELEMENTS = frozenset({"script", "style"})
 
 #: Tag name -> generated class, for rebuilding a typed tree from a dump.
 TAG_CLASSES: dict[str, type[Tag]] = {}
+
+#: What a tag name may look like: an ASCII letter, then anything the HTML
+#: tokenizer keeps inside a tag name, which is everything but whitespace,
+#: ``/``, ``>``, and NUL. A name cannot be escaped, so one that fails this
+#: pattern could close its own tag and inject attributes or whole elements
+#: into the output, and must be refused. Deliberately no narrower than the
+#: tokenizer: any name a parser can report renders back unchanged.
+TAG_NAME_RE = re.compile(r"^[A-Za-z][^ \t\n\f\r/>\x00]*$")
 
 #: HTML elements that never have children and render self-closed.
 VOID_ELEMENTS = frozenset(
@@ -261,6 +273,17 @@ def as_json(value: Any) -> Any:
         # json.dumps would choke on next.
         return value.model_dump(by_alias=True, exclude_none=True, mode="json")
     raise TypeError(f"cannot serialize {type(value).__name__} as JSON")
+
+
+def check_tag_name(tag: Any) -> None:
+    """Refuse a tag name that could not be written back as a tag name.
+
+    Checked when an element is built, so the mistake points at the line that
+    made it, and again on render, since ``tag`` is a plain field that
+    validation or assignment can set without going through a constructor.
+    """
+    if not isinstance(tag, str) or not TAG_NAME_RE.fullmatch(tag):
+        raise ValueError(f"invalid tag name: {tag!r}")
 
 
 def from_html(html: str, *, parser: str | None = None) -> Any:
@@ -514,6 +537,7 @@ def tag_class(tag: str, *, name: str | None = None) -> type[Tag]:
     field override, which v2 rejects on non-annotated attributes. The result
     is registered in TAG_CLASSES, so parsing knows about custom tags too.
     """
+    check_tag_name(tag)
     name = name or tag.replace("-", "_").title().replace("_", "")
 
     def __init__(self, *children: Any, **attrs: Any) -> None:
@@ -613,13 +637,19 @@ class Comment(HtmlItem):
     contain ``--`` (would end the comment early), must not start with ``>``
     or ``->`` (HTML5 reads ``<!-->`` and ``<!--->`` as complete comments, so
     the rest would parse as live markup), and must not end with ``-``.
+
+    Every hyphen that is followed by another gets a space after it, so no
+    run of hyphens survives at any length: ``--->`` becomes ``- - ->``.
     """
 
     type: Literal["comment"] = "comment"
     content: str
 
     def __str__(self) -> str:
-        content = self.content.replace("--", "- -")
+        # Not str.replace("--", "- -"): that pairs hyphens off from the left
+        # and leaves the odd one touching what follows, so "--->" came out as
+        # "- -->" and ended the comment.
+        content = HYPHEN_RUN_RE.sub("- ", self.content)
         if content.startswith((">", "->")):
             content = " " + content
         if content.endswith("-"):
@@ -756,6 +786,7 @@ class _Container(HtmlItem):
             elif isinstance(node, Tag) and (
                 node is self or type(node).__str__ is Tag.__str__
             ):
+                check_tag_name(node.tag)
                 attrs = render_attrs(node.attrs)
                 if node.is_void:
                     parts.append(f"<{node.tag}{attrs} />")
@@ -843,6 +874,7 @@ class Tag(_Container):
                 "Tag() needs an element name as its first positional argument, "
                 "as in Tag('div', ...)"
             )
+        check_tag_name(_tag)
         items = list(iter_children(children))
         if items and _tag in VOID_ELEMENTS:
             # Rendering would drop them silently, which hides the mistake.

@@ -439,7 +439,97 @@ def test_ordinary_comments_are_untouched():
 def test_comment_double_dash_is_neutralized():
     # -- inside a comment would end it early.
     assert str(Comment(content="a--b")) == "<!--a- -b-->"
-    assert str(Comment(content="a----b")) == "<!--a- -- -b-->"
+    assert str(Comment(content="a----b")) == "<!--a- - - -b-->"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "--->x<script>alert(1)</script>",
+        "---",
+        "a--->b",
+        "a---->b",
+        "----->",
+        "--!>x",
+        "-" * 9 + ">",
+    ],
+)
+def test_comment_hyphen_runs_cannot_end_the_comment(content):
+    # str.replace("--", "- -") pairs hyphens from the left, so an odd run
+    # kept its last hyphen against the ">" and "--->" rendered as "- -->".
+    rendered = str(Comment(content=content))
+    inner = rendered.removeprefix("<!--").removesuffix("-->")
+    assert "--" not in inner
+    assert "-->" not in inner
+    assert "--!>" not in inner
+
+
+@pytest.mark.parametrize("parser", ["lxml", "html5lib", "html.parser"])
+def test_comment_with_a_hyphen_run_parses_back_as_one_comment(parser):
+    rendered = str(Comment(content="--->x<script>alert(1)</script>"))
+    items = parse(rendered, parser=parser)
+    assert [type(item) for item in items] == [Comment]
+
+
+# --- tag names ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "div onclick=alert(1)",
+        "p><script>alert(1)</script",
+        "a/b",
+        "a\tb",
+        "a\nb",
+        "a\x00b",
+        "",
+        " div",
+        "1a",
+        "-a",
+        "<div",
+        "!--",
+    ],
+)
+def test_malformed_tag_names_are_refused(name):
+    # A tag name cannot be escaped, so one holding a space or ">" would
+    # close its own tag and write attributes or elements into the output.
+    with pytest.raises(ValueError, match="invalid tag name"):
+        Tag(name, "x")
+
+
+@pytest.mark.parametrize(
+    "name", ["div", "h1", "my-card", "svg:rect", "foreignObject", "DIV", "x-é"]
+)
+def test_ordinary_tag_names_pass_validation(name):
+    assert str(Tag(name, "x")) == f"<{name}>x</{name}>"
+
+
+def test_tag_class_refuses_a_malformed_name():
+    from django_div import TAG_CLASSES, tag_class
+
+    with pytest.raises(ValueError, match="invalid tag name"):
+        tag_class("x onload=alert(1)")
+    assert "x onload=alert(1)" not in TAG_CLASSES
+
+
+def test_tag_name_is_checked_again_on_render():
+    # tag is a plain field: validation and assignment both set it without
+    # going through the constructor, so rendering has to check too.
+    evil = "p><script>alert(1)</script"
+    assigned = Div("x")
+    assigned.tag = evil
+    with pytest.raises(ValueError, match="invalid tag name"):
+        str(assigned)
+
+    validated = Tag.model_validate({"tag": evil, "attrs": {}, "children": []})
+    with pytest.raises(ValueError, match="invalid tag name"):
+        str(validated)
+
+    nested = Div(Tag("span"))
+    nested.children[0].tag = evil
+    with pytest.raises(ValueError, match="invalid tag name"):
+        str(nested)
 
 
 def test_comment_content_is_not_html_escaped():

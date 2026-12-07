@@ -44,6 +44,7 @@ PARSERS: tuple[str, ...]
 PRE_ELEMENTS: frozenset[str]
 RAW_TEXT_ELEMENTS: frozenset[str]
 TAG_CLASSES: dict[str, type[Tag]]
+TAG_NAME_RE: re.Pattern[str]
 VOID_ELEMENTS: frozenset[str]
 
 def _unwrap_fragments(children: list[HtmlItem]) -> Iterator[HtmlItem]: ...
