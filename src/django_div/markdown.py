@@ -21,9 +21,11 @@ Nothing in this module is imported by ``django_div`` itself.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from django_div import (
+    HTML_WHITESPACE,
     Comment,
     Doctype,
     Fragment,
@@ -43,6 +45,45 @@ __all__ = [
     "from_markdown",
     "to_markdown",
 ]
+
+#: Elements that start a block of their own. Everything else is inline, and
+#: consecutive inline siblings are one paragraph: see _blocks().
+_BLOCK_TAGS = frozenset(
+    [
+        "address",
+        "blockquote",
+        "caption",
+        "dd",
+        "dl",
+        "dt",
+        "figcaption",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "hr",
+        "legend",
+        "li",
+        "ol",
+        "p",
+        "pre",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "ul",
+    ]
+)
+
+#: A backslash, or a character that would end the construct it is inside.
+_TITLE_ESCAPE_RE = re.compile(r'([\\"])')
+_BRACKET_ESCAPE_RE = re.compile(r"(?<!\\)([\[\]])")
 
 #: Block-level elements with no Markdown equivalent: their children are
 #: rendered as blocks and the element itself disappears.
@@ -151,8 +192,57 @@ def to_markdown(item: HtmlItem | list[HtmlItem]) -> str:
     unrepresentable elements fall back to their HTML form.
     """
     items = item if isinstance(item, list) else [item]
-    blocks = [rendered for i in items if (rendered := _block(i))]
-    return "\n\n".join(blocks)
+    return "\n\n".join(text for _, text in _blocks(items))
+
+
+def _blocks(items: list[HtmlItem]) -> list[tuple[str, str]]:
+    """Split siblings into blocks, as (kind, markdown) pairs.
+
+    Consecutive inline siblings are one paragraph, the way a browser lays
+    them out: ``Div("Hello ", B("world"))`` is a single line of text, not a
+    paragraph per node. ``kind`` is "list" or "fence" for the two blocks a
+    list item has to place with care, and "block" for everything else.
+    """
+    blocks: list[tuple[str, str]] = []
+    run: list[HtmlItem] = []
+
+    def flush() -> None:
+        # A <br> at either end of a paragraph breaks nothing, and would
+        # leave a stray backslash behind.
+        while run and _is_edge_noise(run[-1]):
+            run.pop()
+        while run and _is_edge_noise(run[0]):
+            run.pop(0)
+        text = "".join(_inline(node) for node in run).strip()
+        if text:
+            blocks.append(("block", text))
+        run.clear()
+
+    for node in _unwrap_fragments(items):
+        if _is_inline(node):
+            run.append(node)
+            continue
+        flush()
+        text = _block(node)
+        if text:
+            tag = node.tag if isinstance(node, Tag) else ""
+            kind = "list" if tag in ("ul", "ol") else "fence" if tag == "pre" else ""
+            blocks.append((kind or "block", text))
+    flush()
+    return blocks
+
+
+def _is_edge_noise(item: HtmlItem) -> bool:
+    if isinstance(item, Text):
+        return not item.content.strip(HTML_WHITESPACE)
+    return isinstance(item, Tag) and item.tag == "br"
+
+
+def _is_inline(item: HtmlItem) -> bool:
+    """Does this item flow in a line of text, rather than start a block?"""
+    if isinstance(item, Tag):
+        return item.tag not in _BLOCK_TAGS and item.tag not in CONTAINER_TAGS
+    return isinstance(item, (Text, Raw))
 
 
 def _block(item: HtmlItem) -> str:
@@ -185,8 +275,6 @@ def _block(item: HtmlItem) -> str:
         return _definition_list(item)
     if tag == "hr":
         return "---"
-    if tag == "br":
-        return ""
     if tag == "pre":
         return _fence(item)
     if tag == "blockquote":
@@ -196,8 +284,6 @@ def _block(item: HtmlItem) -> str:
         return _list(item)
     if tag == "table":
         return _table(item)
-    if tag == "img":
-        return _inline(item)
     # No block equivalent: fall back to inline handling, which itself falls
     # back to raw HTML for the truly unrepresentable.
     return _inline(item)
@@ -272,15 +358,12 @@ def _inline(item: HtmlItem) -> str:
         before, after = INLINE_WRAPPERS[tag]
         return f"{before}{_inline_children(item)}{after}"
     if tag == "a":
-        href = item.attrs.get("href", "")
-        title = item.attrs.get("title")
-        target = f'{href} "{title}"' if title else href
-        return f"[{_inline_children(item)}]({target})"
+        text = _link_text(_inline_children(item))
+        target = _link_target(item.attrs.get("href"), item.attrs.get("title"))
+        return f"[{text}]({target})"
     if tag == "img":
-        alt = item.attrs.get("alt", "")
-        src = item.attrs.get("src", "")
-        title = item.attrs.get("title")
-        target = f'{src} "{title}"' if title else src
+        alt = _link_text(str(item.attrs.get("alt") or ""))
+        target = _link_target(item.attrs.get("src"), item.attrs.get("title"))
         return f"![{alt}]({target})"
     if tag == "br":
         return "\\\n"
@@ -302,42 +385,93 @@ def _inline_children(item: Tag) -> str:
     return "".join(_inline(child) for child in item.children)
 
 
-def _list(tag: Tag, *, indent: int = 0) -> str:
-    """A <ul>/<ol> as list items, nested lists indented four spaces."""
+def _link_target(url: Any, title: Any) -> str:
+    """The part of a link between the parentheses: a destination, and a title.
+
+    A bare destination ends at the first space and must balance its
+    parentheses, so one that does neither is written in the ``<...>`` form,
+    which allows both. A title is quoted, so its quotes are escaped, and its
+    backslashes with them, since a backslash before punctuation is an escape.
+    """
+    url = "" if url is None or isinstance(url, bool) else str(url)
+    # No form of destination can hold a line break.
+    url = url.replace("\r", "").replace("\n", "%0A")
+    if not _is_bare_destination(url):
+        url = "<" + url.replace("<", "\\<").replace(">", "\\>") + ">"
+    if title is None or isinstance(title, bool) or not str(title):
+        return url
+    return f'{url or "<>"} "{_TITLE_ESCAPE_RE.sub(r"\\\1", str(title))}"'
+
+
+def _is_bare_destination(url: str) -> bool:
+    if url.startswith("<") or any(char.isspace() for char in url):
+        return False
+    depth = 0
+    for char in url:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _link_text(text: str) -> str:
+    """Link or alt text, with brackets escaped if they would end it early.
+
+    Balanced brackets are left alone: they are legal, and they are what a
+    linked image is made of (``[![alt](src)](href)``).
+    """
+    depth = 0
+    for match in _BRACKET_ESCAPE_RE.finditer(text):
+        depth += 1 if match[1] == "[" else -1
+        if depth < 0:
+            break
+    if depth == 0:
+        return text
+    return _BRACKET_ESCAPE_RE.sub(r"\\\1", text)
+
+
+def _list(tag: Tag) -> str:
+    """A <ul>/<ol> as list items, with each item's blocks indented under it.
+
+    The first block of an item sits on the marker's line and the rest hang
+    below it, four spaces in: nested lists directly, anything else after a
+    blank line. Four rather than the marker's own width because every
+    Markdown dialect accepts four, and some accept nothing less.
+    """
     ordered = tag.tag == "ol"
-    number = int(tag.attrs.get("start", 1))
-    pad = " " * indent
+    number = _list_start(tag)
     lines = []
     for child in _unwrap_fragments(tag.children):
         if not (isinstance(child, Tag) and child.tag == "li"):
             continue
         marker = f"{number}. " if ordered else "- "
-        own: list[HtmlItem] = []
-        nested: list[Tag] = []
-        for grandchild in _unwrap_fragments(child.children):
-            if isinstance(grandchild, Tag) and grandchild.tag in ("ul", "ol"):
-                nested.append(grandchild)
+        body = ""
+        for index, (kind, text) in enumerate(_blocks(child.children)):
+            if index == 0:
+                # A fence on the marker's line would sit two columns left of
+                # its own content, which Markdown reads as two spaces of
+                # indentation inside the code. An item may open with one
+                # empty line, so the fence starts on the next.
+                body = f"\n{text}" if kind == "fence" else text
             else:
-                own.append(grandchild)
-        parts: list[str] = []
-        for grandchild in own:
-            if isinstance(grandchild, Tag) and (
-                grandchild.tag == "p" or grandchild.tag in CONTAINER_TAGS
-            ):
-                # Blocks inside a list item flatten onto the item's line:
-                # markdown-it renders every loose list as <li><p>...</p></li>,
-                # so treating <p> as unrepresentable would emit raw HTML for
-                # ordinary round-tripped lists.
-                if parts:
-                    parts.append(" ")
-                parts.append(_inline_children(grandchild))
-            else:
-                parts.append(_inline(grandchild))
-        first = "".join(parts).strip()
-        lines.append(f"{pad}{marker}{first}")
-        lines.extend(_list(sub, indent=indent + 4) for sub in nested)
+                body += ("\n" if kind == "list" else "\n\n") + text
+        pad = " " * max(4, len(marker))
+        first, *rest = body.split("\n")
+        lines.append(f"{marker}{first}".rstrip(" ") if rest else f"{marker}{first}")
+        lines.extend(f"{pad}{line}" if line else "" for line in rest)
         number += 1
     return "\n".join(lines)
+
+
+def _list_start(tag: Tag) -> int:
+    """An <ol>'s first number: its start attribute, or 1 if that is no number."""
+    try:
+        return int(str(tag.attrs.get("start", 1)).strip())
+    except ValueError:
+        return 1
 
 
 def _table(tag: Tag) -> str:

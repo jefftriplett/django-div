@@ -13,6 +13,7 @@ from django_div import (
     Comment,
     Div,
     Em,
+    Fragment,
     Hr,
     Img,
     Li,
@@ -26,6 +27,7 @@ from django_div import (
     Tag,
     Tbody,
     Td,
+    Text,
     Th,
     Thead,
     Tr,
@@ -58,10 +60,15 @@ def test_blockquote():
     assert to_markdown(Blockquote(P("a"), P("b"))) == "> a\n>\n> b"
 
 
-def test_loose_list_items_flatten_their_paragraphs():
+def test_loose_list_items_keep_their_paragraphs():
     """markdown-it renders loose lists as <li><p>...</p></li>."""
     tree = from_html("<ul><li><p>first</p><p>second</p></li><li><p>b</p></li></ul>")
-    assert to_markdown(tree) == "- first second\n- b"
+    # One paragraph sits on the marker's line; a second is a second
+    # paragraph, indented under the item, not more words on the first.
+    assert to_markdown(tree) == "- first\n\n    second\n- b"
+    assert to_markdown(from_html("<ul><li><p>a</p></li><li><p>b</p></li></ul>")) == (
+        "- a\n- b"
+    )
 
 
 def test_definition_list_keeps_terms_attached():
@@ -381,6 +388,137 @@ def test_list_partition_does_not_compare_subtrees():
 
     nested = [NoEquality(Li(str(i))) for i in range(20)]
     tree = Ul(Li("parent", *nested, " tail"))
-    assert to_markdown(tree) == "- parent tail\n" + "\n".join(
-        f"    - {i}" for i in range(20)
+    # Document order is kept: text after the nested lists comes after them.
+    assert to_markdown(tree) == (
+        "- parent\n" + "\n".join(f"    - {i}" for i in range(20)) + "\n\n    tail"
     )
+
+
+# --- inline runs, list item blocks, and link escaping ------------------------
+
+
+def test_inline_siblings_of_a_container_are_one_paragraph():
+    # A container used to render every child as its own block, so a line of
+    # text with one bold word in it came out as three paragraphs.
+    assert to_markdown(Div("Hello ", B("world"), " again")) == "Hello **world** again"
+    assert to_markdown([Text(content="a "), Em("b"), Text(content=" c")]) == "a *b* c"
+    assert to_markdown(Fragment("a ", Fragment(Code("b")), " c")) == "a `b` c"
+
+
+def test_a_block_still_ends_the_paragraph_around_it():
+    tree = Div("before ", B("x"), P("para"), "after ", A("y", href="/y"))
+    assert to_markdown(tree) == "before **x**\n\npara\n\nafter [y](/y)"
+
+
+def test_whitespace_between_blocks_is_not_a_paragraph():
+    tree = from_html("<div>\n  <p>a</p>\n  <p>b</p>\n</div>")
+    assert to_markdown(tree) == "a\n\nb"
+
+
+def test_a_br_among_inline_content_is_a_hard_break():
+    assert to_markdown(Div("a", Br(), "b")) == "a\\\nb"
+    # At either end of a paragraph it breaks nothing.
+    assert to_markdown(Div(Br(), "a", Br(), " ")) == "a"
+    assert to_markdown(Div(Br())) == ""
+
+
+@pytest.mark.parametrize("start", ["x", "", "1.5", None, True])
+def test_a_list_start_that_is_not_a_number_counts_from_one(start):
+    assert to_markdown(Tag("ol", Li("a"), Li("b"), start=start)) == "1. a\n2. b"
+
+
+def test_a_numeric_list_start_is_still_honored():
+    assert to_markdown(Ol(Li("a"), Li("b"), start=" 5 ")) == "5. a\n6. b"
+    assert to_markdown(Ol(Li("a"), start=7)) == "7. a"
+
+
+def test_blocks_inside_a_list_item_are_indented_under_it():
+    tree = Ul(
+        Li(P("a"), Pre(Code("x = 1\ny = 2", class_="language-py")), P("after")),
+        Li("b", Blockquote(P("q"))),
+    )
+    assert to_markdown(tree) == (
+        "- a\n\n    ```py\n    x = 1\n    y = 2\n    ```\n\n    after\n- b\n\n    > q"
+    )
+
+
+def test_a_list_item_that_opens_with_a_fence_starts_it_on_the_next_line():
+    assert to_markdown(Ul(Li(Pre(Code("x\n  y"))))) == (
+        "-\n    ```\n    x\n      y\n    ```"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "- a\n\n  para2\n- b\n",
+        "- a\n\n  ```py\n  x=1\n    y=2\n  ```\n",
+        "- ```\n  x\n    y\n  ```\n- b\n",
+        "1. a\n   > q\n2. b\n",
+        "- a\n  - b\n\n    c\n  - d\n",
+        "100. a\n\n     b\n",
+    ],
+)
+def test_list_item_blocks_survive_a_round_trip(source):
+    def shape(tree):
+        # Without the <p> a loose item wraps its text in, and with runs of
+        # whitespace folded: a tight item can come back loose, which changes
+        # both and means nothing.
+        items = tree if isinstance(tree, list) else [tree]
+        return [
+            (item.tag, " ".join(item.text.split()))
+            for root in items
+            for item in root.walk()
+            if isinstance(item, Tag) and item.tag != "p"
+        ]
+
+    tree = from_markdown(source)
+    again = from_markdown(to_markdown(tree))
+    assert shape(again) == shape(tree)
+    assert "<" not in to_markdown(tree), "nothing fell back to raw HTML"
+
+
+@pytest.mark.parametrize(
+    ("link", "expected"),
+    [
+        (A("x", href="/plain"), "[x](/plain)"),
+        (A("x", href="/wiki/A_(b)"), "[x](/wiki/A_(b))"),
+        (A("x", href="/x y"), "[x](</x y>)"),
+        (A("x", href="/x(y"), "[x](</x(y>)"),
+        (A("x", href="/x)y"), "[x](</x)y>)"),
+        (A("x", href="<odd>"), "[x](<\\<odd\\>>)"),
+        (A("x", href="/a\nb"), "[x](/a%0Ab)"),
+        (A("x"), "[x]()"),
+        (A("x", title="t"), '[x](<> "t")'),
+        (A("x", href="/x", title='say "hi"'), '[x](/x "say \\"hi\\"")'),
+        (A("x", href="/x", title="a\\b"), '[x](/x "a\\\\b")'),
+        (A("a]b", href="/x"), "[a\\]b](/x)"),
+        (A("a[b", href="/x"), "[a\\[b](/x)"),
+        (A("[a]", href="/x"), "[[a]](/x)"),
+        (A(Img(src="i.png", alt="alt"), href="/x"), "[![alt](i.png)](/x)"),
+        (Img(src="a b.png", alt="x]y"), "![x\\]y](<a b.png>)"),
+        (Img(src="i.png", alt="a", title='q"r'), '![a](i.png "q\\"r")'),
+    ],
+)
+def test_link_parts_are_escaped_only_where_they_must_be(link, expected):
+    assert to_markdown(P(link)) == expected
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        A("a]b", href="/x y(z", title='q"r\\s'),
+        A("a[b", href="/wiki/A_(b)", title="plain"),
+        A("x", href="/a)b", title="t"),
+        A("x", href="<odd>"),
+        A("x", title="only a title"),
+    ],
+)
+def test_escaped_links_read_back_as_the_same_link(link):
+    from urllib.parse import unquote
+
+    again = from_markdown(to_markdown(P(link))).find("a")
+    assert again.text == link.text
+    # markdown-it percent-encodes what it reads; the destination is the same.
+    assert unquote(again.attrs.get("href", "")) == link.attrs.get("href", "")
+    assert again.attrs.get("title") == link.attrs.get("title")
