@@ -5,6 +5,8 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 
 ## Unreleased
 
+## 2026.12.1 - 2026-12-07
+
 ### Security
 
 - A `Comment` whose content held an odd run of hyphens, such as `--->`,
