@@ -26,11 +26,7 @@ import os
 import pathlib
 import re
 import sys
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - Python 3.10
-    import tomli as tomllib
+import tomllib
 
 from django_div import Tag, parse
 from django_div.markdown import to_markdown

@@ -24,11 +24,21 @@ import json
 import re
 import warnings
 from collections.abc import Callable, Iterable, Iterator
+from contextvars import ContextVar
 from functools import cache
 from html import escape
+from html.parser import HTMLParser
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, SerializeAsAny, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    SerializeAsAny,
+    field_validator,
+)
+from pydantic_core import core_schema
 
 __all__ = [
     "ATTR_NAME_RE",
@@ -36,12 +46,14 @@ __all__ = [
     "DEPRECATED_ELEMENTS",
     "DOCUMENT_ELEMENTS",
     "EXPERIMENTAL_ELEMENTS",
+    "HTML_WHITESPACE",
     "ITEM_CLASSES",
     "JSON_LD_ESCAPES",
     "PARSERS",
     "PRE_ELEMENTS",
     "RAW_TEXT_ELEMENTS",
     "TAG_CLASSES",
+    "TAG_NAME_RE",
     "VOID_ELEMENTS",
     "Comment",
     "DeprecatedElementWarning",
@@ -116,8 +128,13 @@ EXPERIMENTAL_ELEMENTS = frozenset(
     {"camera", "geolocation", "install", "microphone", "model", "usermedia"}
 )
 
-#: Keys Pydantic passes back when it re-validates a serialized Tag.
-FIELD_KEYS = frozenset({"attrs", "children", "tag", "type"})
+#: The whitespace HTML collapses: space, tab, LF, FF, CR, and nothing else.
+#: Not ``str.strip()``'s idea of it, which also takes U+00A0, and a
+#: non-breaking space is content.
+HTML_WHITESPACE = " \t\n\f\r"
+
+#: A hyphen with another right behind it, for Comment: see its __str__.
+HYPHEN_RUN_RE = re.compile(r"-(?=-)")
 
 #: Discriminator value -> class, for rebuilding leaves from a dump.
 ITEM_CLASSES: dict[str, type[HtmlItem]] = {}
@@ -147,8 +164,24 @@ PRE_ELEMENTS = frozenset({"pre", "textarea"})
 #: these would corrupt them: ``if (a < b)`` is not ``if (a &lt; b)``.
 RAW_TEXT_ELEMENTS = frozenset({"script", "style"})
 
+#: A cheap first look for a document wrapper in source text, before paying
+#: for a real tokenizer pass: see explicit_wrappers().
+WRAPPER_RE = re.compile(r"<(html|head|body)\b", re.IGNORECASE)
+
+#: True while a constructor hands its own fields to Pydantic, so the class
+#: restoring validator leaves that one pass alone: see HtmlItem.
+_BUILDING: ContextVar[bool] = ContextVar("django_div_building", default=False)
+
 #: Tag name -> generated class, for rebuilding a typed tree from a dump.
 TAG_CLASSES: dict[str, type[Tag]] = {}
+
+#: What a tag name may look like: an ASCII letter, then anything the HTML
+#: tokenizer keeps inside a tag name, which is everything but whitespace,
+#: ``/``, ``>``, and NUL. A name cannot be escaped, so one that fails this
+#: pattern could close its own tag and inject attributes or whole elements
+#: into the output, and must be refused. Deliberately no narrower than the
+#: tokenizer: any name a parser can report renders back unchanged.
+TAG_NAME_RE = re.compile(r"^[A-Za-z][^ \t\n\f\r/>\x00]*$")
 
 #: HTML elements that never have children and render self-closed.
 VOID_ELEMENTS = frozenset(
@@ -236,15 +269,44 @@ def as_html_item(value: Any) -> Any:
     Pydantic would otherwise validate every child down to an empty base
     instance. The ``type`` discriminator picks the leaf class and ``tag``
     picks the element class, which makes model_dump/model_validate a real
-    round trip.
+    round trip. A dict naming neither is left for HtmlItem to refuse.
     """
     if not isinstance(value, dict):
         return value
+    cls = class_for(value)
+    if cls is None:
+        return value
+    # A dict is a dump even when it sits inside a constructor call
+    # (Fragment(children=[{...}])), so it is validated outside the
+    # constructor's own pass: see build().
+    token = _BUILDING.set(False)
+    try:
+        return cls.model_validate(value)
+    finally:
+        _BUILDING.reset(token)
+
+
+def build(item: BaseModel, **fields: Any) -> None:
+    """Hand a constructor's fields to Pydantic, as fields.
+
+    The flag tells HtmlItem's class-restoring validator that this pass
+    belongs to a constructor, whose instance already exists and cannot be
+    swapped for another class.
+    """
+    token = _BUILDING.set(True)
+    try:
+        BaseModel.__init__(item, **fields)
+    finally:
+        _BUILDING.reset(token)
+
+
+def class_for(value: dict[str, Any]) -> type[HtmlItem] | None:
+    """The class a serialized item names, or None if it names none."""
     if "tag" in value:
-        cls = TAG_CLASSES.get(value["tag"], Tag)
-        return cls(**value)
-    cls = ITEM_CLASSES.get(value.get("type"))
-    return cls(**value) if cls else value
+        tag = value["tag"]
+        return TAG_CLASSES.get(tag, Tag) if isinstance(tag, str) else Tag
+    kind = value.get("type")
+    return ITEM_CLASSES.get(kind) if isinstance(kind, str) else None
 
 
 def as_json(value: Any) -> Any:
@@ -261,6 +323,55 @@ def as_json(value: Any) -> Any:
         # json.dumps would choke on next.
         return value.model_dump(by_alias=True, exclude_none=True, mode="json")
     raise TypeError(f"cannot serialize {type(value).__name__} as JSON")
+
+
+def check_tag_name(tag: Any) -> None:
+    """Refuse a tag name that could not be written back as a tag name.
+
+    Checked when an element is built, so the mistake points at the line that
+    made it, and again on render, since ``tag`` is a plain field that
+    validation or assignment can set without going through a constructor.
+    """
+    if not isinstance(tag, str) or not TAG_NAME_RE.fullmatch(tag):
+        raise ValueError(f"invalid tag name: {tag!r}")
+
+
+@cache
+def discriminator(cls: type[HtmlItem]) -> str | None:
+    """The ``type`` value a leaf class is known by, or None if it has none.
+
+    ``type`` is the only thing that tells a dumped Text from a dumped
+    Comment, so the leaves declare it without a default: a field with no
+    default survives ``model_dump(exclude_defaults=True)``, and a dump that
+    lost it could not be loaded. Constructors still do not ask for it; it is
+    filled in from here.
+    """
+    field = cls.model_fields.get("type")
+    values = getattr(field.annotation, "__args__", ()) if field else ()
+    return values[0] if len(values) == 1 and isinstance(values[0], str) else None
+
+
+def explicit_wrappers(html: str) -> frozenset[str]:
+    """Which of <html>, <head>, and <body> the source wrote for itself.
+
+    Read off real start tags by the stdlib tokenizer, so a mention inside a
+    comment, a script, or text does not count, and neither does a custom
+    element such as <body-x>. The regex only decides whether the pass is
+    worth making at all.
+    """
+    if not WRAPPER_RE.search(html):
+        return frozenset()
+    found: set[str] = set()
+
+    class Scanner(HTMLParser):
+        def handle_starttag(self, tag: str, attrs: Any) -> None:
+            if tag in DOCUMENT_ELEMENTS:
+                found.add(tag)
+
+    scanner = Scanner()
+    scanner.feed(html)
+    scanner.close()
+    return frozenset(found)
 
 
 def from_html(html: str, *, parser: str | None = None) -> Any:
@@ -282,22 +393,6 @@ def is_collection(value: Any) -> bool:
     return isinstance(value, (list, tuple, set, frozenset, Iterator, range))
 
 
-def is_field_payload(children: tuple[Any, ...], *, attrs: dict[str, Any]) -> bool:
-    """Is this ``__init__`` call Pydantic re-validating a serialized Tag?
-
-    Defining ``__init__`` makes Pydantic v2 route validation through it, so
-    ``Tag.model_validate({"tag": "div", ...})`` arrives looking like a call
-    with an attribute named ``tag``. Requiring the ``attrs`` key too keeps
-    real markup (``Div(tag="x")``) out of this branch.
-    """
-    return (
-        not children
-        and "attrs" in attrs
-        and "tag" in attrs
-        and FIELD_KEYS.issuperset(attrs)
-    )
-
-
 def iter_children(children: Iterable[Any]) -> Iterator[HtmlItem]:
     """Coerce arbitrary children into HtmlItems.
 
@@ -314,12 +409,12 @@ def iter_children(children: Iterable[Any]) -> Iterator[HtmlItem]:
             yield child
         elif hasattr(child, "__html__"):
             # Already-safe markup from Django, Jinja2, or another library.
-            yield Raw(content=child.__html__())
+            yield Raw(type="raw", content=child.__html__())
         elif is_collection(child):
             yield from iter_children(child)
         else:
             # str() resolves lazy objects, such as Django's gettext_lazy.
-            yield Text(content=str(child))
+            yield Text(type="text", content=str(child))
 
 
 def normalize_attr(name: str) -> str:
@@ -328,6 +423,11 @@ def normalize_attr(name: str) -> str:
     ``class_`` -> ``class``, ``data_test_id`` -> ``data-test-id``. One
     trailing underscore is dropped, so every Python keyword is reachable as
     ``keyword_``; the remaining underscores become hyphens.
+
+    Applied where a name arrives as a Python keyword: constructors,
+    with_attrs(), and the search methods. ``attrs`` itself holds HTML
+    spellings and renders them as they are, so a name read out of parsed
+    markup, underscores and all, goes back out unchanged.
     """
     return name.removesuffix("_").replace("_", "-")
 
@@ -348,9 +448,10 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
     """
     try:
         from bs4 import BeautifulSoup
+        from bs4.element import CData, Declaration, NavigableString
         from bs4.element import Comment as SoupComment
         from bs4.element import Doctype as SoupDoctype
-        from bs4.element import NavigableString
+        from bs4.element import ProcessingInstruction as SoupInstruction
         from bs4.element import Tag as SoupTag
     except ImportError as exc:  # pragma: no cover - depends on install extras
         raise ImportError("parse() requires beautifulsoup4") from exc
@@ -359,35 +460,61 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
     # queue afterwards, so document depth is not bounded by the Python stack.
     pending: list[tuple[Any, Tag, bool]] = []
 
+    # Everything bs4 keeps as a string that is not text on the page.
+    not_text = (SoupComment, SoupDoctype, SoupInstruction, CData, Declaration)
+
     def convert(node: Any, *, verbatim: bool = False) -> HtmlItem | None:
         if isinstance(node, SoupDoctype):
             return Doctype(content=str(node))
         if isinstance(node, SoupComment):
             return Comment(content=str(node))
+        # HTML has no processing instructions, CDATA sections (outside
+        # foreign content), or declarations: the spec reads each as a bogus
+        # comment, and so do lxml and html5lib. html.parser reports them as
+        # their own string types, which would otherwise land on the page as
+        # text, so they are spelled the way the other two spell them.
+        if isinstance(node, SoupInstruction):
+            return Comment(content=f"?{node}")
+        if isinstance(node, CData):
+            return Comment(content=f"[CDATA[{node}]]")
+        if isinstance(node, Declaration):
+            return Comment(content=str(node))
         if isinstance(node, NavigableString):
             return Text(content=str(node))
         if isinstance(node, SoupTag):
+            # A tokenizer accepts attribute names that cannot be written
+            # back (<div a"b=1>), and rendering refuses them. Dropped here,
+            # so parsing never returns a tree that cannot be rendered.
             attrs = {
                 key: " ".join(value) if isinstance(value, list) else value
                 for key, value in node.attrs.items()
+                if ATTR_NAME_RE.match(key)
             }
             cls = TAG_CLASSES.get(node.name, Tag)
-            # Straight to Tag.__init__, around the generated one: parsing
+            # model_construct, around every constructor: the names are
+            # already HTML spellings, so normalizing them as if they were
+            # Python keywords would rewrite data_x to data-x, and parsing
             # reports what a document already contains, which is nobody's
             # choice of element, so a deprecated tag here must not warn.
-            item = cls.__new__(cls)
-            Tag.__init__(item, node.name, **attrs)
+            item = cls.model_construct(tag=node.name, attrs=attrs, children=[])
             pending.append((node, item, verbatim))
             return item
         return None
 
-    def convert_children(nodes: list[Any], *, verbatim: bool = False) -> list[HtmlItem]:
+    def convert_children(
+        nodes: list[Any], *, verbatim: bool = False, root: bool = False
+    ) -> list[HtmlItem]:
         items: list[HtmlItem] = []
         for index, node in enumerate(nodes):
             if not verbatim and is_blank_text(node):
                 # Whitespace between two siblings is a word break, so keep one
                 # space; source indentation around them is noise, so drop it.
-                if 0 < index < len(nodes) - 1:
+                # An element holding nothing but spaces on one line is a word
+                # break too (a<span> </span>b); with a newline in it, it is
+                # an empty element that was indented.
+                between = 0 < index < len(nodes) - 1
+                alone = len(nodes) == 1 and not root and "\n" not in node
+                if between or alone:
                     items.append(Text(content=" "))
                 continue
             item = convert(node, verbatim=verbatim)
@@ -397,27 +524,34 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
 
     def is_blank_text(node: Any) -> bool:
         is_plain_string = isinstance(node, NavigableString) and not isinstance(
-            node, (SoupComment, SoupDoctype)
+            node, not_text
         )
-        return is_plain_string and not str(node).strip()
+        return is_plain_string and not str(node).strip(HTML_WHITESPACE)
+
+    explicit = explicit_wrappers(html)
 
     def unwrap_implicit(items: list[HtmlItem]) -> list[HtmlItem]:
         """Drop <html>/<head>/<body> that the parser invented.
 
         lxml and html5lib wrap a fragment in a document skeleton, which would
-        turn a parse-edit-render round trip into a rewrite. Wrappers the
-        source actually asked for are kept.
+        turn a parse-edit-render round trip into a rewrite. Each wrapper is
+        judged on its own: one the source wrote is kept, and what the parser
+        added around or inside it is still removed.
         """
         unwrapped = []
         for item in items:
-            if isinstance(item, Tag) and item.tag in DOCUMENT_ELEMENTS:
+            if not (isinstance(item, Tag) and item.tag in DOCUMENT_ELEMENTS):
+                unwrapped.append(item)
+            elif item.tag not in explicit:
                 unwrapped.extend(unwrap_implicit(item.children))
             else:
+                if item.tag == "html":
+                    item.children = unwrap_implicit(item.children)
                 unwrapped.append(item)
         return unwrapped
 
     soup = BeautifulSoup(html, parser or best_parser())
-    roots = convert_children(soup.contents)
+    roots = convert_children(soup.contents, root=True)
     while pending:
         soup_node, item, verbatim = pending.pop()
         # Verbatim is inherited: whitespace is significant in the whole
@@ -426,16 +560,13 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
         item.children = convert_children(
             soup_node.contents, verbatim=verbatim or soup_node.name in PRE_ELEMENTS
         )
-    if re.search(r"<\s*(html|head|body)\b", html, re.IGNORECASE):
-        return roots
     return unwrap_implicit(roots)
 
 
 def render_attrs(attrs: dict[str, Any]) -> str:
     """Render an attribute dict, leading space included, or ``""`` if empty."""
     parts = []
-    for raw_name, value in attrs.items():
-        name = normalize_attr(raw_name)
+    for name, value in attrs.items():
         if name.startswith("aria-") and isinstance(value, bool):
             value = "true" if value else "false"
         if value is False or value is None:
@@ -449,7 +580,7 @@ def render_attrs(attrs: dict[str, Any]) -> str:
             continue
         if name in ("class", "style"):
             value = (
-                render_class(_class_value(attrs, raw_name))
+                render_class(_class_value(attrs))
                 if name == "class"
                 else render_style(value)
             )
@@ -461,11 +592,11 @@ def render_attrs(attrs: dict[str, Any]) -> str:
     return f" {' '.join(parts)}" if parts else ""
 
 
-def _class_value(attrs: dict[str, Any], name: str = "class") -> Any:
+def _class_value(attrs: dict[str, Any]) -> Any:
     """Retain one-shot class iterators for subsequent reads and renders."""
-    value = attrs.get(name)
+    value = attrs.get("class")
     if isinstance(value, Iterator):
-        value = attrs[name] = list(value)
+        value = attrs["class"] = list(value)
     return value
 
 
@@ -487,8 +618,18 @@ def render_json_ld(data: Any) -> str:
     makes it safe, and it is lossless: JSON_LD_ESCAPES only respells
     characters that a JSON string may already spell that way, so json.loads
     hands back exactly what went in.
+
+    NaN and the infinities raise ValueError: Python would write them as
+    ``NaN`` and ``Infinity``, which are not JSON, and JSON.parse rejects the
+    whole payload over one of them.
     """
-    text = json.dumps(data, default=as_json, ensure_ascii=False, separators=(",", ":"))
+    text = json.dumps(
+        data,
+        default=as_json,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
     return text.translate(JSON_LD_ESCAPES)
 
 
@@ -514,15 +655,14 @@ def tag_class(tag: str, *, name: str | None = None) -> type[Tag]:
     field override, which v2 rejects on non-annotated attributes. The result
     is registered in TAG_CLASSES, so parsing knows about custom tags too.
     """
+    check_tag_name(tag)
     name = name or tag.replace("-", "_").title().replace("_", "")
 
     def __init__(self, *children: Any, **attrs: Any) -> None:
-        if is_field_payload(children, attrs=attrs):
-            # Pydantic rebuilding a dumped tree, not markup being authored.
-            Tag.__init__(self, **attrs)
-            return
         warn_element(tag)
         Tag.__init__(self, tag, *children, **attrs)
+
+    __init__.__pydantic_base_init__ = True  # see Tag.__init__
 
     cls = type(
         name,
@@ -559,7 +699,71 @@ def warn_element(tag: str) -> None:
 
 
 class HtmlItem(BaseModel):
-    """Base for anything that can appear in an HTML tree."""
+    """Base for anything that can appear in an HTML tree.
+
+    A field declared as HtmlItem, or as any class here, holds whatever
+    subclass it was given: it dumps that subclass's fields, not the declared
+    type's, and validates a dump back to the class it names.
+    """
+
+    # Serialize an item as what it is, not as the type a field declared.
+    # Without it, a `body: HtmlItem` field dumps a Div as {}.
+    model_config = ConfigDict(polymorphic_serialization=True)
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+        # _restore_class has to run ahead of the whole model, where it may
+        # answer with a finished instance of another class. A "before" model
+        # validator runs inside the model and can only hand back fields, and
+        # a "wrap" one costs every constructor call a trip out to Python and
+        # back; a before-function around the model schema is neither.
+        schema = handler(source)
+        outer = core_schema.no_info_before_validator_function(
+            cls._restore_class, schema
+        )
+        # The reference names the model for anything that points at it, so
+        # it belongs on whatever is outermost.
+        ref = schema.pop("ref", None)
+        if ref is not None:
+            outer["ref"] = ref
+        return outer
+
+    @classmethod
+    def _restore_class(cls, value: Any) -> Any:
+        """Validate a dumped item as the class it names, not the one asked.
+
+        ``Tag.model_validate({"tag": "div", ...})`` and a field declared as
+        ``Tag`` or ``HtmlItem`` would otherwise build the declared class and
+        flatten a Div into a plain Tag. Only ever narrows: asking for Div
+        gets a Div whatever the dump says. The redirect validates on default
+        terms, so ``strict`` and ``context`` do not follow it.
+        """
+        if _BUILDING.get() or not isinstance(value, dict):
+            # A constructor's own pass, whose instance already exists and
+            # has had its checks, or an item that is already built.
+            return value
+        target = class_for(value)
+        if target is None:
+            if cls is HtmlItem:
+                raise ValueError(
+                    "not a serialized HTML item: it needs a 'tag', or a 'type' "
+                    f"that is one of {', '.join(sorted(ITEM_CLASSES))}"
+                )
+            kind = discriminator(cls)
+            if kind is not None and "type" not in value:
+                # Text(content="x"): the class was asked for by name, so it
+                # supplies its own discriminator. See discriminator().
+                return {"type": kind, **value}
+            return value
+        if target is not cls and issubclass(target, cls):
+            return target.model_validate(value)
+        tag = value.get("tag")
+        if tag is not None:
+            # What Tag.__init__ refuses, for a dump that never went near it.
+            check_tag_name(tag)
+            if tag in VOID_ELEMENTS and value.get("children"):
+                raise ValueError(f"<{tag}> is a void element and cannot have children")
+        return value
 
     def __html__(self) -> str:
         """Mark output as safe for Django and Jinja2 templates."""
@@ -613,13 +817,19 @@ class Comment(HtmlItem):
     contain ``--`` (would end the comment early), must not start with ``>``
     or ``->`` (HTML5 reads ``<!-->`` and ``<!--->`` as complete comments, so
     the rest would parse as live markup), and must not end with ``-``.
+
+    Every hyphen that is followed by another gets a space after it, so no
+    run of hyphens survives at any length: ``--->`` becomes ``- - ->``.
     """
 
-    type: Literal["comment"] = "comment"
+    type: Literal["comment"]
     content: str
 
     def __str__(self) -> str:
-        content = self.content.replace("--", "- -")
+        # Not str.replace("--", "- -"): that pairs hyphens off from the left
+        # and leaves the odd one touching what follows, so "--->" came out as
+        # "- -->" and ended the comment.
+        content = HYPHEN_RUN_RE.sub("- ", self.content)
         if content.startswith((">", "->")):
             content = " " + content
         if content.endswith("-"):
@@ -636,7 +846,7 @@ class Doctype(HtmlItem):
     the rest into the document, so rendering refuses it.
     """
 
-    type: Literal["doctype"] = "doctype"
+    type: Literal["doctype"]
     content: str = "html"
 
     def __str__(self) -> str:
@@ -653,7 +863,7 @@ class Raw(HtmlItem):
     Never build this from user input.
     """
 
-    type: Literal["raw"] = "raw"
+    type: Literal["raw"]
     content: str
 
     def __str__(self) -> str:
@@ -756,6 +966,7 @@ class _Container(HtmlItem):
             elif isinstance(node, Tag) and (
                 node is self or type(node).__str__ is Tag.__str__
             ):
+                check_tag_name(node.tag)
                 attrs = render_attrs(node.attrs)
                 if node.is_void:
                     parts.append(f"<{node.tag}{attrs} />")
@@ -780,7 +991,7 @@ class Fragment(_Container):
     reserved for Pydantic deserialization.
     """
 
-    type: Literal["fragment"] = "fragment"
+    type: Literal["fragment"]
 
     def __init__(
         self,
@@ -790,10 +1001,13 @@ class Fragment(_Container):
     ) -> None:
         if items and children is not None:
             raise TypeError("pass positional children or children=, not both")
-        super().__init__(
+        build(
+            self,
             type=type,
             children=list(iter_children(items)) if children is None else children,
         )
+
+    __init__.__pydantic_base_init__ = True  # see Tag.__init__
 
     def __call__(self, *children: Any) -> Fragment:
         """Return a shallow copy with more children."""
@@ -833,33 +1047,35 @@ class Tag(_Container):
         # name, including "tag", and makes the rule enforced by the signature
         # rather than by convention.
         if _tag is None:
-            # Pydantic re-validation reaches here with fields as keywords;
-            # a caller who passed an element name is always building markup,
-            # even if the attributes happen to be named "tag" and "attrs".
-            if is_field_payload(children, attrs=attrs):
-                super().__init__(**attrs)
-                return
             raise TypeError(
                 "Tag() needs an element name as its first positional argument, "
                 "as in Tag('div', ...)"
             )
+        check_tag_name(_tag)
         items = list(iter_children(children))
         if items and _tag in VOID_ELEMENTS:
             # Rendering would drop them silently, which hides the mistake.
             raise ValueError(f"<{_tag}> is a void element and cannot have children")
-        super().__init__(
+        build(
+            self,
             tag=_tag,
             children=items,
             attrs={normalize_attr(key): value for key, value in attrs.items()},
         )
 
+    # Pydantic routes validation through any __init__ a model defines, which
+    # would hand a dumped tree's fields to a signature that reads every
+    # keyword as an attribute. This is the mark Pydantic's own __init__
+    # carries; with it, validation fills the fields directly and never comes
+    # through here, so a constructor call is always markup being authored.
+    # tests/test_django_div.py holds Pydantic to that.
+    __init__.__pydantic_base_init__ = True
+
     @field_validator("attrs")
     @classmethod
     def _retain_class_iterators(cls, attrs: dict[str, Any]) -> dict[str, Any]:
         # Retain values before shallow copies or serialization can consume them.
-        for name in attrs:
-            if normalize_attr(name) == "class":
-                _class_value(attrs, name)
+        _class_value(attrs)
         return attrs
 
     @property
@@ -881,27 +1097,6 @@ class Tag(_Container):
     @property
     def is_void(self) -> bool:
         return self.tag in VOID_ELEMENTS
-
-    @classmethod
-    def model_validate(cls, obj: Any, **kwargs: Any) -> Tag:
-        """Validate, restoring the element class named by ``tag``.
-
-        Children go through as_html_item, but the root is built by whichever
-        class was asked, so ``Tag.model_validate`` would flatten a Div into a
-        plain Tag without this.
-        """
-        if cls is Tag and isinstance(obj, dict):
-            target = TAG_CLASSES.get(obj.get("tag"))
-            if target is not None:
-                return target.model_validate(obj, **kwargs)
-        return super().model_validate(obj, **kwargs)
-
-    @classmethod
-    def model_validate_json(cls, json_data: str | bytes, **kwargs: Any) -> Tag:
-        """Parse JSON, restoring the element class named by ``tag``."""
-        if cls is Tag:
-            return cls.model_validate(json.loads(json_data), **kwargs)
-        return super().model_validate_json(json_data, **kwargs)
 
     def __call__(self, *children: Any) -> Tag:
         """Return a copy with more children, for building in stages."""
@@ -927,9 +1122,7 @@ class Tag(_Container):
         clone.children = list(self.children)
         # As in construction, retain one-shot class values before rendering
         # or serialization can consume them.
-        for name in clone.attrs:
-            if normalize_attr(name) == "class":
-                _class_value(clone.attrs, name)
+        _class_value(clone.attrs)
         return clone
 
     def render_raw_text(self) -> str:
@@ -954,7 +1147,7 @@ class Tag(_Container):
 class Text(HtmlItem):
     """A run of text. Escaped on render."""
 
-    type: Literal["text"] = "text"
+    type: Literal["text"]
     content: str
 
     def __str__(self) -> str:
@@ -1153,10 +1346,6 @@ class JsonScript(Script):  # noqa: F821 - Script is generated by the loop above
     """
 
     def __init__(self, data: Any = None, **attrs: Any) -> None:
-        if is_field_payload((), attrs=attrs):
-            Tag.__init__(self, **attrs)
-            return
-
         def encode(value: Any) -> Any:
             if isinstance(value, BaseModel):
                 return value.model_dump(by_alias=True, mode="json")
@@ -1170,6 +1359,8 @@ class JsonScript(Script):  # noqa: F821 - Script is generated by the loop above
             allow_nan=False,
         ).translate(JSON_LD_ESCAPES)
         Tag.__init__(self, "script", content, **{"type": "application/json", **attrs})
+
+    __init__.__pydantic_base_init__ = True  # see Tag.__init__
 
 
 class JsonLd(Script):  # noqa: F821 - Script is generated by the loop above
@@ -1201,13 +1392,11 @@ class JsonLd(Script):  # noqa: F821 - Script is generated by the loop above
     """
 
     def __init__(self, data: Any = None, **attrs: Any) -> None:
-        if is_field_payload((), attrs=attrs):
-            # Pydantic rebuilding a dumped tree, not markup being authored.
-            Tag.__init__(self, **attrs)
-            return
         Tag.__init__(
             self,
             "script",
             render_json_ld(data),
             **{"type": "application/ld+json", **attrs},
         )
+
+    __init__.__pydantic_base_init__ = True  # see Tag.__init__

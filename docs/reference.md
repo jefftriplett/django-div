@@ -26,6 +26,13 @@ Tag("div", tag="value")     # <div tag="value"></div>
 Tag(_tag="div")             # TypeError
 ```
 
+A tag name cannot be escaped, so it is checked instead: it has to start
+with an ASCII letter and hold no whitespace, `/`, `>`, or NUL, which is
+`TAG_NAME_RE`. `Tag("p><script>", ...)` and `tag_class("x onload=...")`
+raise `ValueError`, and rendering checks again, because `tag` is a plain
+field that validation or assignment can set without a constructor. Never
+build a tag name from user input all the same.
+
 Tests enforce both halves across every element class, so this stays true.
 
 ## Items
@@ -116,7 +123,11 @@ Tag(name, *children, **attrs)
     here too; `None`, `False`, and empty collections still drop out.
 
 `model_validate(obj)` / `model_validate_json(data)`
-:   Load a tree, restoring element classes by their `tag`.
+:   Load a tree, restoring element classes by their `tag`. Pydantic's own
+    methods: validation never goes through a constructor, so a dump loads
+    whichever fields it left out, and loading one warns about nothing in it.
+    A malformed tag name, children on a void element, and a child that names
+    no known `type` are validation errors.
 
 `with_attrs(**attrs)`
 :   A shallow copy with supplied attributes replaced, using the constructor's
@@ -150,6 +161,7 @@ but share existing child objects, just like tags.
 nested fragments and element subclasses. Fragments also survive JSON round
 trips inside a `Tag`. The keyword arguments `children=` and `type=` are
 reserved for deserialization; use positional arguments when building.
+Dicts passed in `children=` are read as dumps.
 
 `Fragment(parse(markup))` makes multiple parsed roots usable with
 `as_response()` or as a Django component result. `parse()` and `from_html()`
@@ -168,6 +180,9 @@ Head(Title("Acme"), JsonLd(Organization(name="Acme", url="/")))
 `None` fields drop out, since a JSON-LD null is not a value. The JSON is
 escaped per `JSON_LD_ESCAPES` so no string in it can end the script element
 or open an HTML comment, which matters because a `<script>` is raw text.
+`NaN` and the infinities raise `ValueError`, here and in `JsonScript` and
+`render_json_ld()`: they are not JSON, and `JSON.parse` rejects the whole
+payload over one of them.
 Keyword arguments become attributes, `type` included.
 
 Models are dumped by alias, since `@context` and `@type` are not Python names
@@ -219,8 +234,9 @@ declaration early, so rendering refuses it.
 ### `Comment`
 
 `Comment(content="note")` renders `<!--note-->`. Comment syntax rules are
-neutralized on render: `--` becomes `- -`, a leading `>`/`->` and a trailing
-`-` are padded with a space. HTML5 would otherwise read the comment as
+neutralized on render: a hyphen followed by another gets a space after it,
+so `--` becomes `- -` and `--->` becomes `- - ->`, and a leading `>`/`->`
+and a trailing `-` are padded with a space. HTML5 would otherwise read the comment as
 closed early and parse the remainder as live markup.
 
 ## Functions
@@ -295,8 +311,10 @@ turn up in tracebacks, not because a caller should need them.
 | `VOID_ELEMENTS` | Elements that self-close |
 | `RAW_TEXT_ELEMENTS` | `script`, `style` |
 | `PRE_ELEMENTS` | `pre`, `textarea` |
+| `HTML_WHITESPACE` | The characters HTML collapses: space, tab, LF, FF, CR |
 | `DOCUMENT_ELEMENTS` | `html`, `head`, `body` |
 | `ATTR_NAME_RE` | What a rendered attribute name may look like |
+| `TAG_NAME_RE` | What a tag name may look like |
 | `JSON_LD_ESCAPES` | Rewrites applied to JSON going inside a `<script>` |
 | `PARSERS` | Parser preference order |
 
@@ -522,7 +540,9 @@ current: `deprecated` and `experimental`.
 :   The hidden CSRF field, as a `Raw`.
 
 `render_component(component, *, context)`
-:   Call a component with the parts of the context it declares.
+:   Call a component with the parts of the context it declares. `None`
+    renders as an empty string. A required positional-only parameter raises
+    `TypeError`, since a context can only be passed by name.
 
 `Template` is the adapter `DjangoDivTemplates` hands back so Django has
 something with a `render()` on it. Django constructs it; you do not.

@@ -19,10 +19,14 @@ jobs:
       id-token: write # mandatory for Trusted Publishing
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
+      # No cache: this job's output is what gets published, and a cache is
+      # something any other run on the default branch could have written.
       - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
+          enable-cache: false
 
       # 3.13 has lxml wheels, so the release build never compiles from source
       - run: uv sync --locked --python 3.13

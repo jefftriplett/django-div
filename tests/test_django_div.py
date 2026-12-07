@@ -439,7 +439,97 @@ def test_ordinary_comments_are_untouched():
 def test_comment_double_dash_is_neutralized():
     # -- inside a comment would end it early.
     assert str(Comment(content="a--b")) == "<!--a- -b-->"
-    assert str(Comment(content="a----b")) == "<!--a- -- -b-->"
+    assert str(Comment(content="a----b")) == "<!--a- - - -b-->"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "--->x<script>alert(1)</script>",
+        "---",
+        "a--->b",
+        "a---->b",
+        "----->",
+        "--!>x",
+        "-" * 9 + ">",
+    ],
+)
+def test_comment_hyphen_runs_cannot_end_the_comment(content):
+    # str.replace("--", "- -") pairs hyphens from the left, so an odd run
+    # kept its last hyphen against the ">" and "--->" rendered as "- -->".
+    rendered = str(Comment(content=content))
+    inner = rendered.removeprefix("<!--").removesuffix("-->")
+    assert "--" not in inner
+    assert "-->" not in inner
+    assert "--!>" not in inner
+
+
+@pytest.mark.parametrize("parser", ["lxml", "html5lib", "html.parser"])
+def test_comment_with_a_hyphen_run_parses_back_as_one_comment(parser):
+    rendered = str(Comment(content="--->x<script>alert(1)</script>"))
+    items = parse(rendered, parser=parser)
+    assert [type(item) for item in items] == [Comment]
+
+
+# --- tag names ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "div onclick=alert(1)",
+        "p><script>alert(1)</script",
+        "a/b",
+        "a\tb",
+        "a\nb",
+        "a\x00b",
+        "",
+        " div",
+        "1a",
+        "-a",
+        "<div",
+        "!--",
+    ],
+)
+def test_malformed_tag_names_are_refused(name):
+    # A tag name cannot be escaped, so one holding a space or ">" would
+    # close its own tag and write attributes or elements into the output.
+    with pytest.raises(ValueError, match="invalid tag name"):
+        Tag(name, "x")
+
+
+@pytest.mark.parametrize(
+    "name", ["div", "h1", "my-card", "svg:rect", "foreignObject", "DIV", "x-é"]
+)
+def test_ordinary_tag_names_pass_validation(name):
+    assert str(Tag(name, "x")) == f"<{name}>x</{name}>"
+
+
+def test_tag_class_refuses_a_malformed_name():
+    from django_div import TAG_CLASSES, tag_class
+
+    with pytest.raises(ValueError, match="invalid tag name"):
+        tag_class("x onload=alert(1)")
+    assert "x onload=alert(1)" not in TAG_CLASSES
+
+
+def test_tag_name_is_checked_again_on_render():
+    # tag is a plain field: assignment and model_construct both set it
+    # without any validation, so rendering has to check too.
+    evil = "p><script>alert(1)</script"
+    assigned = Div("x")
+    assigned.tag = evil
+    with pytest.raises(ValueError, match="invalid tag name"):
+        str(assigned)
+
+    constructed = Tag.model_construct(tag=evil, attrs={}, children=[])
+    with pytest.raises(ValueError, match="invalid tag name"):
+        str(constructed)
+
+    nested = Div(Tag("span"))
+    nested.children[0].tag = evil
+    with pytest.raises(ValueError, match="invalid tag name"):
+        str(nested)
 
 
 def test_comment_content_is_not_html_escaped():
@@ -685,3 +775,327 @@ def test_with_attrs_preserves_void_and_attribute_rendering_rules():
 def test_with_attrs_all_keywords_are_attributes():
     variant = Div().with_attrs(self="a", attrs="b", children="c", tag="d")
     assert str(variant) == '<div self="a" attrs="b" children="c" tag="d"></div>'
+
+
+# --- parsing fidelity ---------------------------------------------------------
+
+ALL_PARSERS = pytest.mark.parametrize("parser", ["lxml", "html5lib", "html.parser"])
+
+
+@ALL_PARSERS
+def test_parsed_attribute_names_keep_their_underscores(parser):
+    # normalize_attr is for Python keyword spellings; a name read out of
+    # markup is already an HTML spelling and has to come back unchanged.
+    source = '<div data_foo="1" x_="2" _="3">a</div>'
+    tree = from_html(source, parser=parser)
+    assert tree.attrs == {"data_foo": "1", "x_": "2", "_": "3"}
+    assert str(tree) == source
+
+
+def test_attrs_hold_html_spellings_and_render_as_they_are():
+    tree = Div("x")
+    tree.attrs["data_foo"] = "1"
+    assert str(tree) == '<div data_foo="1">x</div>'
+    # Keywords are still Python spellings, wherever one is accepted.
+    assert str(tree.with_attrs(data_bar="2")) == (
+        '<div data_foo="1" data-bar="2">x</div>'
+    )
+    assert Div(tree).find("div", data_foo="1") is None
+    assert Div(Div(data_foo="1")).find("div", data_foo="1") is not None
+
+
+@ALL_PARSERS
+def test_a_non_breaking_space_is_content_not_whitespace(parser):
+    # str.strip() takes U+00A0; HTML whitespace does not include it.
+    assert str(from_html("<p>&nbsp;</p>", parser=parser)) == "<p>\xa0</p>"
+    assert str(from_html("<p><b>x</b>&nbsp;<b>y</b></p>", parser=parser)) == (
+        "<p><b>x</b>\xa0<b>y</b></p>"
+    )
+    assert str(from_html("<p>\u2003</p>", parser=parser)) == "<p>\u2003</p>"
+
+
+@ALL_PARSERS
+def test_a_space_alone_in_an_element_is_a_word_break(parser):
+    tree = from_html("<p>a<span> </span>b</p>", parser=parser)
+    assert str(tree) == "<p>a<span> </span>b</p>"
+    assert tree.text == "a b"
+    # Several collapse to one, as between siblings.
+    assert str(from_html("<p>a<i>  \t </i>b</p>", parser=parser)) == (
+        "<p>a<i> </i>b</p>"
+    )
+
+
+@ALL_PARSERS
+def test_an_indented_empty_element_stays_empty(parser):
+    # With a newline in it, the whitespace is source layout, not a space
+    # someone typed between two words.
+    assert str(from_html("<ul>\n</ul>", parser=parser)) == "<ul></ul>"
+    assert str(from_html("<div>\n    </div>", parser=parser)) == "<div></div>"
+    # And a blank document is still no items, not one space.
+    assert parse("   ", parser=parser) == []
+
+
+@ALL_PARSERS
+@pytest.mark.parametrize(
+    "source",
+    [
+        "<p>hi</p><!-- <html> -->",
+        "<p>the &lt;body&gt; tag</p><script>var s = '<html>';</script>",
+        "<body-x><p>hi</p></body-x>",
+        "<head-line>x</head-line>",
+    ],
+)
+def test_a_mention_of_a_wrapper_is_not_a_wrapper(parser, source):
+    # Only a real start tag in the source asks for <html>/<head>/<body>.
+    rendered = "".join(str(item) for item in parse(source, parser=parser))
+    assert rendered == source
+
+
+@ALL_PARSERS
+def test_only_the_wrappers_the_source_wrote_are_kept(parser):
+    body = '<body class="x"><p>hi</p></body>'
+    assert [str(item) for item in parse(body, parser=parser)] == [body]
+
+    html = '<html lang="en"><p>hi</p></html>'
+    assert [str(item) for item in parse(html, parser=parser)] == [html]
+
+    document = (
+        "<!DOCTYPE html><html><head><title>t</title></head>"
+        "<body><p>hi</p></body></html>"
+    )
+    assert "".join(str(i) for i in parse(document, parser=parser)) == document
+
+
+@ALL_PARSERS
+def test_wrapper_tags_are_matched_whatever_their_case(parser):
+    (tree,) = parse("<BODY><p>hi</p></BODY>", parser=parser)
+    assert str(tree) == "<body><p>hi</p></body>"
+
+
+@ALL_PARSERS
+def test_unrenderable_attribute_names_are_dropped_on_parse(parser):
+    # Tokenizers accept a"b as an attribute name; it cannot be written back,
+    # so keeping it would return a tree that raises on render.
+    tree = from_html('<div a"b=1 id="k" c\'d>x</div>', parser=parser)
+    assert tree.attrs == {"id": "k"}
+    assert str(tree) == '<div id="k">x</div>'
+
+
+@ALL_PARSERS
+def test_processing_instructions_and_cdata_are_comments(parser):
+    # HTML has neither; the spec reads both as bogus comments. html.parser
+    # reports them as string types of their own, which used to become text.
+    items = parse("<p>a</p><?php echo 1 ?><![CDATA[x<y]]>", parser=parser)
+    assert [type(item) for item in items] == [P, Comment, Comment]
+    assert [item.content for item in items[1:]] == ["?php echo 1 ?", "[CDATA[x<y]]"]
+
+
+def test_a_declaration_is_a_comment_under_html_parser():
+    items = parse("<p>a</p><!ELEMENT br EMPTY>", parser="html.parser")
+    assert [type(item) for item in items] == [P, Comment]
+    assert items[1].content == "ELEMENT br EMPTY"
+
+
+@ALL_PARSERS
+def test_parsing_does_not_validate_or_warn(parser):
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tree = from_html("<center><br></center>", parser=parser)
+    assert str(tree) == "<center><br /></center>"
+
+
+# --- dumps and loads ------------------------------------------------------------
+
+
+def full_tree():
+    from django_div import Doctype, Fragment
+
+    return Div(
+        P("x", Comment(content="c"), Raw(content="<b>r</b>"), Fragment("f", Br())),
+        Doctype(),
+        Img(src="a.png"),
+    )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"exclude_defaults": True},
+        {"exclude_unset": True},
+        {"exclude_none": True},
+        {"mode": "json"},
+    ],
+)
+def test_a_dump_loads_back_whichever_fields_it_leaves_out(options):
+    # An empty attrs is a default, so exclude_defaults drops it, and a
+    # payload with no attrs key used to be read as HTML attributes.
+    tree = full_tree()
+    restored = Tag.model_validate(tree.model_dump(**options))
+    assert str(restored) == str(tree)
+    assert restored == tree
+    assert [type(item) for item in restored.walk()] == [
+        type(item) for item in tree.walk()
+    ]
+
+
+def test_leaves_always_dump_their_discriminator():
+    # type is all that tells a Text from a Comment, so it has no default
+    # for exclude_defaults to drop.
+    assert Text(content="x").model_dump(exclude_defaults=True) == {
+        "type": "text",
+        "content": "x",
+    }
+    assert Comment(content="x").model_dump(exclude_unset=True) == {
+        "type": "comment",
+        "content": "x",
+    }
+
+
+def test_a_hand_written_payload_needs_no_attrs_key():
+    payload = {
+        "tag": "div",
+        "children": [{"tag": "p", "children": [{"type": "text", "content": "x"}]}],
+    }
+    restored = Tag.model_validate(payload)
+    assert str(restored) == "<div><p>x</p></div>"
+    assert isinstance(restored, Div)
+    assert isinstance(restored.children[0], P)
+
+
+def test_validation_never_goes_through_a_constructor():
+    # Pydantic routes validation through any __init__ a model defines unless
+    # the function is marked as the base one. If a Pydantic release stops
+    # honoring that mark, these fields arrive as attributes and this fails.
+    restored = Div.model_validate({"tag": "div", "attrs": {"id": "a"}})
+    assert restored.attrs == {"id": "a"}
+    assert str(restored) == '<div id="a"></div>'
+
+
+def test_constructor_keywords_are_always_attributes():
+    # There is no payload to mistake them for any more, on any class.
+    assert str(Div(tag="v", attrs="w")) == '<div tag="v" attrs="w"></div>'
+    assert str(Div(tag="v", attrs="w", children="c", type="t")) == (
+        '<div tag="v" attrs="w" children="c" type="t"></div>'
+    )
+    assert str(Script(tag="v", attrs="w")) == '<script tag="v" attrs="w"></script>'
+
+
+def test_loading_a_dump_does_not_warn_about_the_elements_in_it():
+    import warnings
+
+    from django_div import Center
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        dump = Center("x").model_dump()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert isinstance(Tag.model_validate(dump), Center)
+
+
+def test_fields_typed_as_items_keep_the_tree():
+    from pydantic import BaseModel
+
+    from django_div import HtmlItem
+
+    class Page(BaseModel):
+        body: Tag
+        extra: HtmlItem
+        parts: list[HtmlItem]
+
+    page = Page(
+        body=Div(P("x"), class_="a"),
+        extra=P("y"),
+        parts=[Text(content="t"), Comment(content="c"), Span("s")],
+    )
+    dump = page.model_dump()
+    assert dump["extra"]["tag"] == "p", "dumped as what it is, not as HtmlItem"
+    assert dump["parts"][0] == {"type": "text", "content": "t"}
+
+    for restored in (
+        Page.model_validate(dump),
+        Page.model_validate_json(page.model_dump_json()),
+    ):
+        assert isinstance(restored.body, Div)
+        assert isinstance(restored.body.children[0], P)
+        assert isinstance(restored.extra, P)
+        assert [type(part) for part in restored.parts] == [Text, Comment, Span]
+        assert restored == page
+
+
+def test_a_class_asked_for_by_name_is_the_class_returned():
+    # Restoring only narrows. Asking for Div gets a Div, whatever the tag.
+    assert type(Div.model_validate({"tag": "span"})) is Div
+    assert type(Tag.model_validate({"tag": "span"})) is Span
+    assert type(Tag.model_validate({"tag": "no-such-element"})) is Tag
+    # And the generic constructor still builds a generic Tag.
+    assert type(Tag("div")) is Tag
+
+
+def test_item_field_refuses_a_tag_where_a_leaf_was_declared():
+    from pydantic import BaseModel, ValidationError
+
+    class Note(BaseModel):
+        text: Text
+
+    with pytest.raises(ValidationError):
+        Note.model_validate({"text": {"tag": "div"}})
+
+
+def test_an_unknown_child_type_is_refused():
+    from pydantic import ValidationError
+
+    # Used to validate down to an empty HtmlItem and vanish on render.
+    with pytest.raises(ValidationError, match="not a serialized HTML item"):
+        Tag.model_validate({"tag": "div", "children": [{"type": "bogus"}]})
+    with pytest.raises(ValidationError, match="not a serialized HTML item"):
+        Tag.model_validate({"tag": "div", "children": [{}]})
+
+
+def test_a_void_element_refuses_children_from_a_dump_too():
+    from pydantic import ValidationError
+
+    child = {"type": "text", "content": "x"}
+    with pytest.raises(ValidationError, match="void element"):
+        Tag.model_validate({"tag": "br", "children": [child]})
+    with pytest.raises(ValidationError, match="void element"):
+        Tag.model_validate(
+            {"tag": "div", "children": [{"tag": "img", "children": [child]}]}
+        )
+    assert str(Tag.model_validate({"tag": "br", "children": []})) == "<br />"
+
+
+def test_a_malformed_tag_name_in_a_dump_is_refused():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="invalid tag name"):
+        Tag.model_validate({"tag": "p><script>alert(1)</script"})
+    with pytest.raises(ValidationError, match="invalid tag name"):
+        Tag.model_validate({"tag": "div", "children": [{"tag": "a b"}]})
+    with pytest.raises(ValidationError):
+        Tag.model_validate({"tag": ["div"]})
+
+
+def test_dict_children_of_a_fragment_are_read_as_dumps():
+    from pydantic import ValidationError
+
+    from django_div import Fragment
+
+    child = {"type": "text", "content": "x"}
+    fragment = Fragment(children=[{"tag": "p", "children": [child]}])
+    assert str(fragment) == "<p>x</p>"
+    assert isinstance(fragment.children[0], P)
+    with pytest.raises(ValidationError, match="void element"):
+        Fragment(children=[{"tag": "br", "children": [child]}])
+
+
+def test_trees_copy_and_pickle():
+    import copy
+    import pickle
+
+    tree = full_tree()
+    assert pickle.loads(pickle.dumps(tree)) == tree
+    assert copy.deepcopy(tree) == tree

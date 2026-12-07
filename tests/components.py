@@ -29,3 +29,11 @@ def siblings():
 
 def returns_content(content):
     return content
+
+
+def returns_nothing():
+    return None
+
+
+def needs_a_positional(title, /):
+    return P(title)

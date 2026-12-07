@@ -48,15 +48,32 @@ to_markdown(from_html("<article><h1>Title</h1><p>Body with <a href='/x'>a link</
 | `s` / `del` | `~~x~~` |
 | `code`, `pre` | `` `x` ``, fenced block (language from `class="language-*"`) |
 | `a`, `img` | `[text](href)`, `![alt](src)`; `title` included when present |
-| `ul` / `ol` / `li` | `-` / `1.` items, nesting indented, `start=` honored |
+| `ul` / `ol` / `li` | `-` / `1.` items, blocks and nesting indented, `start=` honored |
 | `blockquote` | `> ` prefixed lines |
 | `table` | GFM pipe table; see [Tables](#tables) |
 | `dl` / `dt` / `dd` | definition list; the term, then `:   definition` attached |
 | `hr`, `br` | `---`, backslash hard break |
-| `div`, `section`, … | invisible; children render as blocks |
+| `div`, `section`, … | invisible; inline children form paragraphs, block children stand alone |
 | `span`, `mark`, … | invisible; children flow through inline |
 | `script`, `style`, `head`, … | dropped |
 | everything else | falls back to its HTML, which Markdown permits |
+
+Siblings are grouped the way a browser lays them out. Consecutive inline
+items are one paragraph, and a block ends it:
+
+```python
+to_markdown(Div("Hello ", B("world"), P("Next.")))
+# Hello **world**
+#
+# Next.
+```
+
+A list item puts its first block on the marker's line and indents the rest
+under it, four spaces in, so a second paragraph, a code block, or a quote
+inside an item stays inside it. Link text, destinations, and titles are
+escaped only where they would otherwise end early: a destination with a
+space or an unbalanced parenthesis is written as `<...>`, and a `]` in the
+text or a `"` in the title gets a backslash.
 
 The tables driving this (`INLINE_WRAPPERS`, `CONTAINER_TAGS`,
 `TRANSPARENT_TAGS`, `DROP_TAGS`, `HEADING_TAGS`) are module constants, so

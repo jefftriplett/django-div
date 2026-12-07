@@ -54,6 +54,11 @@ structurally identical.
 Div(class_="card").attrs == {"class": "card"}
 ```
 
+`attrs` renders exactly as it is stored. Python spellings are for keyword
+arguments (constructors, `with_attrs()`, the search methods); a key you set
+on the dict yourself, or one read out of parsed markup, is already the HTML
+name and goes out unchanged, underscores included.
+
 ## Loading
 
 `Tag.model_validate()` and `Tag.model_validate_json()` dispatch on `tag`, so
@@ -67,6 +72,46 @@ Div.model_validate(payload)         # forces Div, no dispatch
 Unknown tags fall back to the generic `Tag`, which still renders correctly.
 Registering the element first, with `tag_class()`, gets you the class back
 instead.
+
+Loading never goes through a constructor, so a payload is always read as
+fields, and a constructor's keywords are always attributes. A payload may
+leave out anything with a default:
+
+```python
+Tag.model_validate({"tag": "div", "children": [{"tag": "p"}]})
+tree.model_dump(exclude_defaults=True)      # loads back to the same tree
+```
+
+`type` is the one field the leaves never drop, because it is all that tells
+a dumped `Text` from a dumped `Comment`.
+
+Loading validates what a constructor would have refused. A tag name that
+could not be written as one, children on a void element, and a child that
+names no known `type` each raise a `ValidationError` rather than loading
+into something that renders wrong.
+
+## Trees as fields
+
+A field declared as `Tag`, `HtmlItem`, or any class here holds whatever it
+was given. It dumps that item's own fields and validates back to the class
+the dump names:
+
+```python
+from pydantic import BaseModel
+from django_div import Div, HtmlItem, P, Tag
+
+class Page(BaseModel):
+    body: Tag
+    sidebar: HtmlItem
+
+page = Page(body=Div(P("x")), sidebar=P("y"))
+restored = Page.model_validate_json(page.model_dump_json())
+type(restored.body)         # <class 'django_div.Div'>
+type(restored.sidebar)      # <class 'django_div.P'>
+```
+
+The class a field declares is a floor, not a cast: `body: Tag` accepts and
+returns a `Div`, while `body: Div` given a `span` payload builds a `Div`.
 
 ## What this is good for
 

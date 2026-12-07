@@ -218,11 +218,14 @@ the comment:
 ```python
 Comment(content="note")    # <!--note-->
 Comment(content="a--b")    # <!--a- -b-->
+Comment(content="a--->b")  # <!--a- - ->b-->
 Comment(content=">boom")   # <!-- >boom-->
 Comment(content="x-")      # <!--x- -->
 ```
 
-- `--` inside a comment would end it early, so it becomes `- -`.
+- `--` inside a comment would end it early, so it becomes `- -`. Every
+  hyphen followed by another gets a space after it, so a run of any length
+  is broken up, not just an even one.
 - HTML5 reads `<!-->` and `<!--->` as *complete* comments, so a leading `>`
   or `->` would leave the rest of the content parsing as live markup. For
   untrusted content, that is script execution. A space is padded in front.

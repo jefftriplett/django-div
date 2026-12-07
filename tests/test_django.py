@@ -274,3 +274,56 @@ def test_component_return_escaping(backend):
         else:
             rendered = render_component(lambda: content, context={})
         assert rendered == expected
+
+
+# --- template lookup that should fall through, and lookup that should not ---
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../base.html",
+        "./base.html",
+        "admin/base.html",
+        ".hidden",
+        "tests..components.home",
+        "tests.components.",
+        "tests.components.home ",
+        "tests.1x.home",
+        "",
+    ],
+)
+def test_names_that_are_not_dotted_paths_do_not_exist(name):
+    # Most names reaching this engine are file paths meant for the next
+    # one. "../base.html" used to reach import_module and raise TypeError,
+    # which stops Django from ever asking that next engine.
+    from django.template import engines
+
+    with pytest.raises(TemplateDoesNotExist):
+        engines["django_div"].get_template(name)
+
+
+def test_a_broken_import_inside_a_component_module_is_not_hidden():
+    # The module exists; a dependency it imports does not. Reporting that as
+    # a missing template would send the reader after the wrong name.
+    with pytest.raises(ModuleNotFoundError, match="a_package_that_is_not_installed"):
+        get_template("tests.broken_components.home")
+
+
+def test_a_missing_parent_package_is_still_a_missing_template():
+    with pytest.raises(TemplateDoesNotExist):
+        get_template("no_such_package.components.home")
+    with pytest.raises(TemplateDoesNotExist):
+        get_template("tests.no_such_package.components.home")
+
+
+# --- what a component may return and ask for ---------------------------------
+
+
+def test_component_returning_none_renders_nothing():
+    assert render_to_string("tests.components.returns_nothing") == ""
+
+
+def test_required_positional_only_parameter_is_named_in_the_error():
+    with pytest.raises(TypeError, match=r"needs_a_positional\(\).*'title'"):
+        render_to_string("tests.components.needs_a_positional", {"title": "x"})
