@@ -78,7 +78,8 @@ docs = [
 ]
 
 [build-system]
-requires = ["uv_build>=0.11.29,<0.12.0"]
+# 0.13 is the first to write the pax archives PyPI is going to require.
+requires = ["uv_build>=0.13.0,<0.15.0"]
 build-backend = "uv_build"
 
 # the changelog is not a default sdist include, but it belongs in the archive
