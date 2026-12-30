@@ -5,6 +5,11 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 
 ## Unreleased
 
+### Changed
+
+- The source distribution is a pax archive, which PyPI is going to require. It
+  used to have GNU tar headers.
+
 ## 2026.12.2 - 2026-12-30
 
 ### Security
