@@ -43,33 +43,37 @@ Issues = "https://github.com/jefftriplett/django-div/issues"
 # beautifulsoup4 alone falls back to the stdlib parser, which nests implicit
 # closes (<p>a<p>b) rather than closing them.
 parse = [
-    "beautifulsoup4>=4.12",
-    "lxml>=5.0",
+    "beautifulsoup4>=4.13",
+    "lxml>=6.0",
 ]
 # Spec-exact parsing, roughly 3x slower than lxml.
 html5 = [
-    "beautifulsoup4>=4.12",
+    "beautifulsoup4>=4.13",
     "html5lib>=1.1",
 ]
 # to_markdown() needs nothing; from_markdown() renders via markdown-it-py
 # and reads the result back through parse(), so it needs that stack too.
 markdown = [
-    "beautifulsoup4>=4.12",
-    "lxml>=5.0",
+    "beautifulsoup4>=4.13",
+    "lxml>=6.0",
     "markdown-it-py>=3.0",
 ]
 
 [dependency-groups]
 dev = [
-    "beautifulsoup4>=4.12",
+    "beautifulsoup4>=4.13",
     "django>=5.2.16",
     "html5lib>=1.1",
-    "lxml>=5.0",
+    "lxml>=6.0",
     "markdown-it-py>=3.0",
     "prek>=0.4",
     "pytest>=8.0",
     "ruff>=0.16",
-    "zensical>=0.0.52",
+    { include-group = "docs" },
+]
+# On its own so Read the Docs can install it, locked, without the rest.
+docs = [
+    "zensical>=0.1.8",
 ]
 
 [build-system]

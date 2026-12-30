@@ -26,25 +26,25 @@ Pydantic model, which means the same objects can go in four directions:
 
     Compose elements as Python values, with escaping handled for you.
 
-    [:octicons-arrow-right-24: Building HTML](building.md)
+    :octicons-arrow-right-24: [Building HTML](building.md)
 
 -   __Parse__
 
     Read existing markup back into the same tree, then search and edit it.
 
-    [:octicons-arrow-right-24: Parsing HTML](parsing.md)
+    :octicons-arrow-right-24: [Parsing HTML](parsing.md)
 
 -   __Serialize__
 
     Round-trip a page through JSON with its element classes intact.
 
-    [:octicons-arrow-right-24: Serializing](serializing.md)
+    :octicons-arrow-right-24: [Serializing](serializing.md)
 
 -   __Render in Django__
 
     Components as templates, with escaping that works both ways.
 
-    [:octicons-arrow-right-24: Django](django.md)
+    :octicons-arrow-right-24: [Django](django.md)
 
 </div>
 
@@ -143,12 +143,12 @@ Two files are published:
   the same index with the content of every page inlined.
 
 Every page is also published as Markdown alongside its HTML, so you can point
-an assistant at a single section rather than the whole corpus. Append `.md` to
-the page name:
+an assistant at a single section rather than the whole corpus. Append
+`index.md` to the page's URL:
 
 ```
-https://django-div.readthedocs.io/en/latest/building.md
-https://django-div.readthedocs.io/en/latest/django.md
+https://django-div.readthedocs.io/en/latest/building/index.md
+https://django-div.readthedocs.io/en/latest/django/index.md
 ```
 
 ## Where it came from

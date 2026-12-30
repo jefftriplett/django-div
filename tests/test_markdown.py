@@ -33,6 +33,7 @@ from django_div import (
     Tr,
     Ul,
     from_html,
+    parse,
 )
 from django_div.markdown import from_markdown, to_markdown
 
@@ -386,7 +387,12 @@ def test_list_partition_does_not_compare_subtrees():
         def __eq__(self, other):
             raise AssertionError("partition must not compare trees")
 
-    nested = [NoEquality(Li(str(i))) for i in range(20)]
+    # A subclass of a model gets its fields as a synthesized constructor in a
+    # type checker's eyes, whatever __init__ it inherits.
+    nested = [
+        NoEquality(Li(str(i)))  # ty: ignore[missing-argument, too-many-positional-arguments]
+        for i in range(20)
+    ]
     tree = Ul(Li("parent", *nested, " tail"))
     # Document order is kept: text after the nested lists comes after them.
     assert to_markdown(tree) == (
@@ -522,3 +528,139 @@ def test_escaped_links_read_back_as_the_same_link(link):
     # markdown-it percent-encodes what it reads; the destination is the same.
     assert unquote(again.attrs.get("href", "")) == link.attrs.get("href", "")
     assert again.attrs.get("title") == link.attrs.get("title")
+
+
+# --- text that looks like Markdown ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2 * 3 < 4 & 5",
+        "snake_case and C#",
+        "a [note] here",
+        "well-known - really",
+        "AT&T 1.5 ~ 2",
+        "C:\\dir",
+    ],
+)
+def test_ordinary_text_is_not_escaped(text):
+    assert to_markdown(P(text)) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<img src=x onerror=alert(1)>",
+        "\\<b>",
+        "</p><!-- x --><?php",
+        "<https://example.test>",
+        "&lt; &#60; &amp;",
+        "# no",
+        "#",
+        "- no",
+        "+ no",
+        "> no",
+        "1. no",
+        "12) no",
+        "---",
+        "a\n---",
+        "a\n===",
+        "a\n# b",
+        "a\n- b",
+        "a | b\n--- | ---\n1 | 2",
+        "```\nx",
+        "~~~\nx",
+        "~~x~~",
+        "*a* **b**",
+        "_a_ __init__",
+        "`code`",
+        "[x](javascript:alert(1))",
+        "![x](y)",
+        "[x]: /y",
+        "* * *",
+        "a\\",
+    ],
+)
+@pytest.mark.parametrize("wrap", [P, Div, Li, Blockquote, H2, Td, B, Span, A])
+def test_text_reads_back_as_the_same_text(text, wrap):
+    from markdown_it import MarkdownIt
+
+    trees = {
+        Li: lambda: Ul(Li(text)),
+        Td: lambda: Table(Tr(Td(text))),
+        A: lambda: P(A(text, href="/x")),
+        B: lambda: P(B(text)),
+        Span: lambda: P(Span(text)),
+    }
+    tree = trees.get(wrap, lambda: wrap(text))()
+    # As a renderer that allows HTML would read it: the unsafe case.
+    if wrap is H2 and "\n" in text:
+        pytest.skip("a heading is one line")
+    html = MarkdownIt("js-default", {"html": True}).render(to_markdown(tree))
+    page = Div(parse(html))
+    assert page.text.split() == text.split()
+    plain = {"p", "ul", "li", "blockquote", "h2", "table", "thead", "tbody"}
+    plain |= {"tr", "th", "td", "strong", "a", "br"}
+    assert {node.tag for node in page.find_all()} <= plain
+    assert len(page.find_all("a")) == (wrap is A)
+
+
+def test_text_split_across_nodes_cannot_form_a_tag():
+    assert to_markdown(P("<", "img src=x>")) == "\\<img src=x>"
+
+
+def test_text_after_a_break_opens_a_line():
+    assert to_markdown(P("a", Br(), "# b")) == "a\\\n\\# b"
+    assert to_markdown(P(B("a"), " # b")) == "**a** # b"
+
+
+def test_heading_keeps_trailing_hashes():
+    assert from_markdown(to_markdown(H2("a ##"))).text == "a ##"
+
+
+def test_a_backslash_ending_a_line_in_a_cell_is_not_a_break():
+    assert to_markdown(Table(Tr(Td("a\\\nb")))).endswith("| a\\\\ b |")
+
+
+# --- whitespace, breaks, and content in unusual places -----------------------
+
+
+@pytest.mark.parametrize(
+    "html,expected",
+    [
+        ("<p><b>bold </b>text</p>", "**bold** text"),
+        ("<p>a<i> b</i></p>", "a *b*"),
+        ("<p>a<b></b>b<b> </b>c</p>", "ab c"),
+        ("<p><b>a<br></b>b</p>", "**a**\\\nb"),
+        ("<h1>a<br>b</h1>", "# a b"),
+        ("<h2>a\n  b</h2>", "## a b"),
+        ("<pre>a<br>b</pre>", "```\na\nb\n```"),
+        ("<pre>a <code>b</code> c</pre>", "```\na b c\n```"),
+        ("<p><code>a\n\nb<br>c</code></p>", "`a b c`"),
+        ("<menu><li>a</li><li>b</li></menu>", "- a\n- b"),
+        ("<ul><li>a</li><ul><li>b</li></ul></ul>", "- a\n    - b"),
+        ("<ul><li>a</li><p>b</p>c</ul>", "- a\n- b\n- c"),
+        ("<dl><div><dt>a</dt><dd>b</dd></div></dl>", "a\n:   b"),
+        ("<div><div>a</div>b<section>c</section></div>", "a\n\nb\n\nc"),
+    ],
+)
+def test_nothing_is_lost_or_misread(html, expected):
+    assert to_markdown(Div(parse(html))) == expected
+
+
+@pytest.mark.parametrize("tag", ["div", "span", "b", "blockquote", "a", "q", "table"])
+def test_deep_nesting_does_not_overflow(tag):
+    tree = Tag(tag, "bottom")
+    for _ in range(5000):
+        tree = Tag(tag, tree)
+    assert "bottom" in to_markdown(tree) or tag == "table"
+
+
+def test_deep_lists_do_not_overflow_or_change_the_tree():
+    tree = Ul(Li("bottom"))
+    for _ in range(3000):
+        tree = Ul(Li("x", tree))
+    before = str(tree)
+    assert "bottom" in to_markdown(tree)
+    assert str(tree) == before

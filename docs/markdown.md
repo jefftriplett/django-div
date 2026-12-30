@@ -75,6 +75,9 @@ escaped only where they would otherwise end early: a destination with a
 space or an unbalanced parenthesis is written as `<...>`, and a `]` in the
 text or a `"` in the title gets a backslash.
 
+Headings are one line, so a `<br>` in one becomes a space. Elements nested
+more than 60 deep, not counting containers like `div`, come out as plain text.
+
 The tables driving this (`INLINE_WRAPPERS`, `CONTAINER_TAGS`,
 `TRANSPARENT_TAGS`, `DROP_TAGS`, `HEADING_TAGS`) are module constants, so
 teaching the renderer a new element is one dict or set entry.
@@ -86,7 +89,7 @@ equivalent. Everything absent from all of them falls back to its HTML.
 
 | Constant | Effect | Elements |
 | --- | --- | --- |
-| `CONTAINER_TAGS` | rendered as blocks, the element disappears | `article`, `aside`, `body`, `details`, `dialog`, `div`, `fieldset`, `figure`, `footer`, `form`, `header`, `hgroup`, `html`, `main`, `menu`, `nav`, `search`, `section` |
+| `CONTAINER_TAGS` | rendered as blocks, the element disappears | `article`, `aside`, `body`, `details`, `dialog`, `div`, `fieldset`, `figure`, `footer`, `form`, `header`, `hgroup`, `html`, `main`, `nav`, `search`, `section` |
 | `TRANSPARENT_TAGS` | children flow through inline, no HTML fallback | `abbr`, `bdi`, `bdo`, `cite`, `data`, `dfn`, `kbd`, `label`, `mark`, `output`, `q`, `rp`, `rt`, `ruby`, `samp`, `slot`, `small`, `span`, `sub`, `sup`, `time`, `u`, `var` |
 | `DROP_TAGS` | removed with their content | `head`, `link`, `meta`, `script`, `style`, `template`, `title` |
 
@@ -162,10 +165,23 @@ to_markdown(P(Code("uses ` tick")))   # '`` uses ` tick ``'
 ### Lossy on purpose
 
 Markdown has no home for `class`, `id`, `data-*`, or most other attributes,
-so they are dropped. Text is emitted verbatim, not escaped, so content that
-looks like Markdown syntax will be treated as Markdown by whatever renders
-the output. Treat `to_markdown()` as a conversion, not an encoding:
+so they are dropped. Treat `to_markdown()` as a conversion, not an encoding:
 round-trips preserve structure, not bytes.
+
+### Text stays text
+
+Text that Markdown would read as markup is escaped, so it reads back as the
+text it was. Characters that mean nothing where they stand are left alone:
+
+```python
+to_markdown(P("<img src=x>"))      # '\\<img src=x>'
+to_markdown(P("# not a heading"))  # '\\# not a heading'
+to_markdown(P("2 * 3 < snake_case"))  # '2 * 3 < snake_case'
+```
+
+`Raw` content and elements with no Markdown form come out as HTML, and link
+destinations are not checked, so the output is only as safe as the tree. To
+render Markdown from untrusted HTML, sanitize the HTML first.
 
 ## Reading Markdown
 

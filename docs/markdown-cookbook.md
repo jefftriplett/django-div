@@ -56,8 +56,7 @@ to_markdown(from_html("<article><h1>Post</h1><p>Text with <em>emphasis</em>.</p>
 # '# Post\n\nText with *emphasis*.'
 ```
 
-Feeding an LLM, archiving a page, filling a docs pipeline: one line. This
-project's own `llms.txt` generator does exactly this conversion.
+Feeding an LLM, archiving a page, filling a docs pipeline: one line.
 
 ## Reading
 

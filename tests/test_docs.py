@@ -55,9 +55,10 @@ def test_documented_just_recipes_match_the_justfile():
 
 def test_documented_ci_python_versions_match_the_workflow():
     workflow = read(".github/workflows/test.yml")
-    versions = re.search(r"python-version: \[(.+?)\]", workflow).group(1)
+    matrix = re.search(r"python-version: \[(.+?)\]", workflow)
+    assert matrix is not None
     page = read("docs/contributing.md")
-    for version in re.findall(r'"([\d.t]+)"', versions):
+    for version in re.findall(r'"([\d.t]+)"', matrix[1]):
         assert version in page, version
 
 
@@ -92,3 +93,22 @@ def test_changelog_versions_are_newest_first():
         tuple(int(part) for part in v.split(".")) for v, _ in read_changelog_versions()
     ]
     assert versions == sorted(versions, reverse=True)
+
+
+def test_every_page_is_in_the_nav_and_in_llms_txt():
+    """llms.txt lists only the pages its sections name, so none may be missed."""
+    project = tomllib.loads(read("zensical.toml"))["project"]
+    pages = sorted(path.name for path in (ROOT / "docs").glob("*.md"))
+
+    def nav_pages(entries):
+        for entry in entries:
+            for value in entry.values():
+                if isinstance(value, list):
+                    yield from nav_pages(value)
+                else:
+                    yield value
+
+    sections = project["plugins"]["llmstxt"]["sections"].values()
+    listed = [page for entries in sections for entry in entries for page in entry]
+    assert sorted(nav_pages(project["nav"])) == pages
+    assert sorted(listed) == pages

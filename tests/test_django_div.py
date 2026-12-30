@@ -1,11 +1,14 @@
 import pytest
 
 from django_div import (
+    RAW_TEXT_ELEMENTS,
+    VOID_ELEMENTS,
     A,
     Br,
     Comment,
     Del,
     Div,
+    Fragment,
     Img,
     Input,
     Li,
@@ -21,6 +24,7 @@ from django_div import (
     from_html,
     normalize_attr,
     parse,
+    tag_class,
 )
 
 
@@ -526,8 +530,9 @@ def test_tag_name_is_checked_again_on_render():
     with pytest.raises(ValueError, match="invalid tag name"):
         str(constructed)
 
-    nested = Div(Tag("span"))
-    nested.children[0].tag = evil
+    child = Tag("span")
+    nested = Div(child)
+    child.tag = evil
     with pytest.raises(ValueError, match="invalid tag name"):
         str(nested)
 
@@ -542,7 +547,9 @@ def test_comment_edge_content_survives_json_round_trip():
     tree = Div(Comment(content=">--x-"))
     restored = Tag.model_validate_json(tree.model_dump_json())
     assert str(restored) == str(tree)
-    assert restored.children[0].content == ">--x-", "content stored verbatim"
+    comment = restored.children[0]
+    assert isinstance(comment, Comment)
+    assert comment.content == ">--x-", "content stored verbatim"
 
 
 # --- doctypes ----------------------------------------------------------------
@@ -887,12 +894,14 @@ def test_processing_instructions_and_cdata_are_comments(parser):
     # reports them as string types of their own, which used to become text.
     items = parse("<p>a</p><?php echo 1 ?><![CDATA[x<y]]>", parser=parser)
     assert [type(item) for item in items] == [P, Comment, Comment]
-    assert [item.content for item in items[1:]] == ["?php echo 1 ?", "[CDATA[x<y]]"]
+    comments = [item.content for item in items if isinstance(item, Comment)]
+    assert comments == ["?php echo 1 ?", "[CDATA[x<y]]"]
 
 
 def test_a_declaration_is_a_comment_under_html_parser():
     items = parse("<p>a</p><!ELEMENT br EMPTY>", parser="html.parser")
     assert [type(item) for item in items] == [P, Comment]
+    assert isinstance(items[1], Comment)
     assert items[1].content == "ELEMENT br EMPTY"
 
 
@@ -1099,3 +1108,162 @@ def test_trees_copy_and_pickle():
     tree = full_tree()
     assert pickle.loads(pickle.dumps(tree)) == tree
     assert copy.deepcopy(tree) == tree
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "var a = '<!--<script>'",
+        "<!-- <SCRIPT src=x",
+        "<!-- a --><!-- <script/",
+        "<!--><!--<script>",
+    ],
+)
+def test_script_that_would_swallow_the_page_is_refused(content):
+    with pytest.raises(ValueError, match="ignore the closing"):
+        str(Script(content))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<!-- hide\nx()\n// -->",
+        "<!-- <script> -->",
+        "<!--><script>",
+        "<!---><script>",
+        "<script>",
+        "<!-- <scripted>",
+        "<!--<script",
+        r"var a = '<\!--<script>'",
+    ],
+)
+def test_script_that_closes_normally_still_renders(content):
+    page = str(Div(Script(content), P("after")))
+    parsed = from_html(page, parser="html5lib")
+    assert parsed.find("p").text == "after"
+    assert parsed.find("script").text == content
+
+
+def test_style_has_no_such_state():
+    assert str(Style("<!--<script>")) == "<style><!--<script></style>"
+
+
+def test_dict_views_flatten():
+    items = {"a": Li("x"), "b": Li("y")}
+    assert str(Ul(items.values())) == "<ul><li>x</li><li>y</li></ul>"
+    assert str(Div(items.keys())) == "<div>ab</div>"
+
+
+def test_hyperscript_attribute():
+    tag = Div(**{"_": "on click"})
+    assert str(tag) == '<div _="on click"></div>'
+    assert str(from_html(str(tag))) == str(tag)
+    assert Div(tag).find(_="on click") is tag
+
+
+def test_style_leaves_custom_properties_as_written():
+    style = {"--brand_color": "red", "--a-b": 1, "font_size": "2rem"}
+    assert str(Div(style=style)) == (
+        '<div style="--brand_color: red; --a-b: 1; font-size: 2rem"></div>'
+    )
+
+
+def test_void_element_given_children_later_refuses_to_render():
+    tag = Br()
+    tag.children.append(Text(content="lost"))
+    with pytest.raises(ValueError, match="void element"):
+        str(Div(tag))
+
+
+@ALL_PARSERS
+@pytest.mark.parametrize("void", sorted(VOID_ELEMENTS - {"frame", "col"}))
+def test_parsing_keeps_what_follows_a_void_element(parser, void):
+    # <frame> and <col> are dropped or moved outside their own parents.
+    page = Fragment(
+        *parse(f"<div>a<{void}>b <i>c</i><{void}> d</div><p>e</p>", parser=parser)
+    )
+    assert page.text == "ab c de"
+    assert len(page.find_all(void)) == 2
+    assert not any(tag.children for tag in page.find_all(void))
+    assert str(Fragment(*parse(str(page), parser=parser))) == str(page)
+
+
+@ALL_PARSERS
+def test_parsing_sources_stay_siblings(parser):
+    html = (
+        '<picture><source srcset="a" /><source srcset="b" /><img src="c" /></picture>'
+    )
+    assert str(from_html(html, parser=parser)) == html
+
+
+# --- raw text, and where it is not raw ---------------------------------------
+
+LIVE = "<img src=x onerror=alert(1)>"
+FOREIGN = [
+    "<svg><{0}>&lt;img src=x onerror=alert(1)&gt;</{0}></svg>",
+    "<math><{0}>&lt;img src=x onerror=alert(1)&gt;</{0}></math>",
+    "<svg><g><{0}>&lt;img src=x onerror=alert(1)&gt;</{0}></g></svg>",
+    "<math><annotation-xml><{0}>&lt;img src=x onerror=alert(1)&gt;</{0}>"
+    "</annotation-xml></math>",
+    "<math><mi><mglyph><{0}>&lt;img src=x onerror=alert(1)&gt;</{0}>"
+    "</mglyph></mi></math>",
+]
+
+
+@ALL_PARSERS
+@pytest.mark.parametrize("html", FOREIGN)
+@pytest.mark.parametrize("tag", sorted(RAW_TEXT_ELEMENTS))
+def test_escaped_text_in_foreign_content_never_comes_back_live(parser, html, tag):
+    source = html.format(tag)
+    assert from_html(source, parser="html5lib").find("img") is None
+    rendered = str(from_html(source, parser=parser))
+    assert from_html(rendered, parser="html5lib").find("img") is None
+    assert str(from_html(rendered, parser=parser)) == rendered
+
+
+def test_raw_text_elements_built_inside_svg_are_escaped():
+    svg = tag_class("svg")
+    escaped = "&lt;img src=x onerror=alert(1)&gt;"
+    assert str(svg(Style(LIVE))) == f"<svg><style>{escaped}</style></svg>"
+    # Back in HTML, inside the svg and after it.
+    html = Div(svg(Tag("foreignObject", Style("a > b"))), Style("a > b"))
+    assert str(html).count("<style>a > b</style>") == 2
+
+
+@ALL_PARSERS
+def test_stylesheets_in_svg_mean_the_same_after_a_round_trip(parser):
+    for css in ("a > b", "a &gt; b", "<![CDATA[a > b]]>"):
+        tree = from_html(f"<svg><style>{css}</style></svg>", parser=parser)
+        assert tree.text == "a > b"
+        assert str(tree) == "<svg><style>a &gt; b</style></svg>"
+
+
+@ALL_PARSERS
+@pytest.mark.parametrize("tag", ["iframe", "noembed", "noframes", "xmp"])
+def test_raw_text_is_stable_over_round_trips(parser, tag):
+    html = f"<{tag}>a &lt; b</{tag}>"
+    once = str(from_html(html, parser=parser))
+    assert str(from_html(once, parser=parser)) == once
+    with pytest.raises(ValueError, match="would end the element"):
+        str(Tag(tag, f"</{tag}>"))
+
+
+@ALL_PARSERS
+@pytest.mark.parametrize("tag", ["pre", "textarea"])
+def test_leading_newlines_survive(parser, tag):
+    for text in ("foo", "\nfoo", "\n\nfoo", "\n"):
+        tree = Tag(tag, text)
+        assert from_html(str(tree), parser="html5lib").text == text
+        assert from_html(str(tree), parser=parser).text == text
+    assert from_html(f"<{tag}>\nfoo</{tag}>", parser=parser).text == "foo"
+    assert str(Tag(tag, Fragment("", "\na"))) == f"<{tag}>\n\na</{tag}>"
+
+
+def test_a_newline_inside_a_child_of_pre_is_left_alone():
+    assert str(Tag("pre", Span("\na"))) == "<pre><span>\na</span></pre>"
+
+
+@ALL_PARSERS
+def test_a_nul_in_a_tag_name_still_renders(parser):
+    tree = Fragment(*parse("<div\x00a>x</div\x00a>", parser=parser))
+    assert "x" in str(tree)

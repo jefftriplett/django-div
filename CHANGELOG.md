@@ -5,12 +5,82 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 
 ## Unreleased
 
+### Security
+
+- `<style>`, `<script>`, and other raw text elements are escaped inside an
+  `<svg>` or `<math>`, where a browser reads them as markup. With html5lib,
+  `<svg><style>&lt;img onerror=...&gt;</style></svg>` parsed and rendered as a
+  live tag. lxml and `html.parser` now read character references and CDATA
+  sections there too.
+- `to_markdown()` escapes text that Markdown would read as markup. Text such
+  as `&lt;img onerror=...&gt;` came out as a live tag, which ran if the
+  Markdown was rendered with HTML allowed, and `# no` became a heading.
+
+### Changed
+
+- `contenteditable`, `draggable`, `spellcheck`, and `writingsuggestions`
+  render `True` and `False` as `"true"` and `"false"`. Bare `draggable` is not
+  draggable, and leaving `spellcheck` out does not turn it off.
+- The `parse`, `html5`, and `markdown` extras need beautifulsoup4 4.13 and
+  lxml 6.0 or newer. Older ones read some malformed markup differently.
+  ([#60](https://github.com/jefftriplett/django-div/issues/60))
+- An `async` component raises a `TypeError`. It used to render the coroutine's
+  `repr()`.
+
+- `DjangoDivTemplates` leaves names ending in `.html`, `.txt`, or `.xml` to
+  the other engines. `render(request, "home.html")` used to import a
+  top-level module named `home`, and fail if that import did. A component
+  can no longer be named `html`, `txt`, or `xml`.
+- The lint hooks type-check the project with ty.
+- `llms.txt`, `llms-full.txt`, and the Markdown copy of each page come from
+  Zensical's `llmstxt` plugin instead of `scripts/gen_llms.py`. `llms.txt`
+  now has sections and a description for every page, links between the
+  Markdown pages work, and notes and warnings keep their labels. A page's
+  Markdown is at `building/index.md`; `building.md` still works.
+- Read the Docs builds with the Zensical version in `uv.lock`.
+
 ### Fixed
 
 - `parse()` keeps the case of SVG element and attribute names inside an `<svg>`
   (`viewBox`, `linearGradient`) on every parser, as html5lib already did. HTML
   outside the `<svg>` and inside `<foreignObject>` is untouched.
   ([#46](https://github.com/jefftriplett/django-div/issues/46))
+- A `<script>` holding `<!--` and then `<script`, with no `-->` after them,
+  raises on render. A browser ignores the closing tag of such a script and
+  reads the rest of the page as code.
+- `parse()` keeps what follows `<wbr>`, `<source>`, `<track>`, and `<embed>`.
+  lxml nests it inside them, and rendering dropped it: `super<wbr>long` lost
+  its second half.
+- `_` can be passed as an attribute name, for hyperscript.
+  ([#51](https://github.com/jefftriplett/django-div/issues/51))
+- `style` mappings leave custom properties such as `--brand_color` as written.
+  ([#52](https://github.com/jefftriplett/django-div/issues/52))
+- Lazy translations in attributes can be dumped to JSON.
+  ([#53](https://github.com/jefftriplett/django-div/issues/53))
+- Rendering a void element that was given children after it was built raises
+  instead of dropping them. ([#54](https://github.com/jefftriplett/django-div/issues/54))
+- `iframe`, `noembed`, `noframes`, and `xmp` are raw text elements, and are no
+  longer escaped once more on every round trip.
+  ([#56](https://github.com/jefftriplett/django-div/issues/56))
+- A `pre` or `textarea` that starts with a newline keeps it in a browser, and
+  `parse()` ignores the one HTML says to ignore.
+  ([#57](https://github.com/jefftriplett/django-div/issues/57))
+- `parse()` replaces a NUL in a tag name, which `html.parser` lets through.
+  ([#58](https://github.com/jefftriplett/django-div/issues/58))
+- `to_markdown()` has no depth limit.
+  ([#59](https://github.com/jefftriplett/django-div/issues/59))
+- `to_markdown()` moves spaces out of `**bold **`, keeps headings on one line,
+  keeps a `<br>` in a `<pre>`, and writes a `<menu>` as a list.
+  ([#55](https://github.com/jefftriplett/django-div/issues/55))
+- `to_markdown()` no longer drops the text around a `<code>` in a `<pre>`, a
+  list placed directly in another, or `<dl>` groups wrapped in a `<div>`.
+- A component can name `csrf_token` as a parameter, or read it from its
+  context, without a context processor being configured.
+- A component that returns a list or a generator renders its items. It used
+  to render their `repr()`, as did dict views passed as children.
+- The type stub accepts `Raw(content=...)`, `Text(content=...)`,
+  `Comment(content=...)`, and `Doctype()`, which used to require `type`, and
+  elements as the first child of a class made by `tag_class()`.
 
 ## 2026.12.1 - 2026-12-07
 

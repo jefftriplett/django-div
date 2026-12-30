@@ -4,8 +4,8 @@ just bootstrap
 python example.py
 """
 
-import typer
-from rich import print
+import typer  # ty: ignore[import-not-found]
+from rich import print  # ty: ignore[import-not-found]
 
 from django_div import (
     H1,

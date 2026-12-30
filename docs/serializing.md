@@ -59,6 +59,9 @@ arguments (constructors, `with_attrs()`, the search methods); a key you set
 on the dict yourself, or one read out of parsed markup, is already the HTML
 name and goes out unchanged, underscores included.
 
+A lazy translation in an attribute stays lazy in the tree. JSON output holds
+the string for the language active when it is dumped.
+
 ## Loading
 
 `Tag.model_validate()` and `Tag.model_validate_json()` dispatch on `tag`, so
@@ -89,6 +92,13 @@ Loading validates what a constructor would have refused. A tag name that
 could not be written as one, children on a void element, and a child that
 names no known `type` each raise a `ValidationError` rather than loading
 into something that renders wrong.
+
+### Depth
+
+Building, parsing, and rendering have no depth limit. JSON does, set by
+Pydantic: loading fails somewhere under 100 nested elements, and dumping a
+little under 300. Ordinary pages stay well below that. To store a tree that
+does not, store `str(tree)` and read it back with `parse()`.
 
 ## Trees as fields
 

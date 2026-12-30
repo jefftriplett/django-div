@@ -239,9 +239,10 @@ def test_explicit_context_overrides_processors(request_):
             lambda request: {"title": "second", "extra": "second"},
         ]
     )
-    template = Template(component, backend)
+    template = Template(component, backend)  # ty: ignore[invalid-argument-type]
     context = {"title": "view", "request": "explicit request"}
     assert template.render(context, request_) == "<div>view</div>"
+    assert seen.pop("csrf_token"), "supplied without a context processor"
     assert seen == {**context, "extra": "second"}
     assert context == {"title": "view", "request": "explicit request"}
     seen.clear()
@@ -327,3 +328,70 @@ def test_component_returning_none_renders_nothing():
 def test_required_positional_only_parameter_is_named_in_the_error():
     with pytest.raises(TypeError, match=r"needs_a_positional\(\).*'title'"):
         render_to_string("tests.components.needs_a_positional", {"title": "x"})
+
+
+@pytest.mark.parametrize("name", ["bystander.html", "bystander.txt", "bystander.xml"])
+def test_file_names_do_not_import_a_module(name, tmp_path, monkeypatch):
+    from django.template import engines
+
+    (tmp_path / "bystander.py").write_text("raise RuntimeError('imported')")
+    monkeypatch.syspath_prepend(tmp_path)
+    with pytest.raises(TemplateDoesNotExist):
+        engines["django_div"].get_template(name)
+
+
+def test_component_receives_the_csrf_token(request_):
+    from django_div import Input
+    from django_div.django import DjangoDivTemplates, Template
+
+    backend = DjangoDivTemplates(
+        {"NAME": "bare", "DIRS": [], "APP_DIRS": False, "OPTIONS": {}}
+    )
+    template = Template(lambda csrf_token: Input(value=csrf_token), backend)
+    rendered = template.render({}, request_)
+    assert request_.META["CSRF_COOKIE"]
+    assert 'value=""' not in rendered and "NOTPROVIDED" not in rendered
+    assert template.render({"csrf_token": "mine"}, request_) == (
+        '<input value="mine" />'
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        lambda: [P("a"), "<b>"],
+        lambda: (item for item in (P("a"), None, "<b>")),
+    ],
+)
+def test_component_returning_siblings(result):
+    assert render_component(lambda: result(), context={}) == "<p>a</p>&lt;b&gt;"
+
+
+def test_async_component_is_refused():
+    async def page():
+        return P("a")
+
+    with pytest.raises(TypeError, match=r"page\(\) is async"):
+        render_component(page, context={})
+
+
+def test_lazy_attributes_dump_to_json():
+    from django.utils.translation import override
+
+    from django_div import Tag
+
+    tree = Div(
+        P(title=gettext_lazy("Yes")),
+        title=gettext_lazy("Yes"),
+        class_=[gettext_lazy("Yes"), "b"],
+        style={"content": gettext_lazy("Yes")},
+        data_n=1,
+    )
+    restored = Tag.model_validate_json(tree.model_dump_json())
+    assert str(restored) == str(tree)
+    assert restored.attrs["data-n"] == 1
+    # The tree itself stays lazy, in Python dumps too.
+    assert not isinstance(tree.attrs["title"], str)
+    assert not isinstance(tree.model_dump()["attrs"]["title"], str)
+    with override("de"):
+        assert '"title":"Ja"' in tree.model_dump_json()

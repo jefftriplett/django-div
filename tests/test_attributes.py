@@ -73,13 +73,17 @@ def test_global_attribute_renders_with_a_value(attribute):
     assert rendered == f'<div {attribute}="v"></div>'
 
 
-@pytest.mark.parametrize("attribute", ATTRIBUTES)
+#: Not boolean in HTML: they take the words "true" and "false".
+TRUE_FALSE = {"contenteditable", "draggable", "spellcheck", "writingsuggestions"}
+
+
+@pytest.mark.parametrize("attribute", sorted(set(ATTRIBUTES) - TRUE_FALSE))
 def test_global_attribute_renders_bare_when_true(attribute):
     """``hidden``, ``inert``, and friends are boolean in HTML."""
     assert str(Div(**{spelling(attribute): True})) == f"<div {attribute}></div>"
 
 
-@pytest.mark.parametrize("attribute", ATTRIBUTES)
+@pytest.mark.parametrize("attribute", sorted(set(ATTRIBUTES) - TRUE_FALSE))
 def test_global_attribute_drops_out_when_false_or_none(attribute):
     for value in (False, None):
         assert str(Div(**{spelling(attribute): value})) == "<div></div>"
@@ -315,3 +319,11 @@ def test_aria_none_and_html_booleans():
         str(Input(aria_hidden=None, disabled=True, checked=False))
         == "<input disabled />"
     )
+
+
+@pytest.mark.parametrize("name", sorted(TRUE_FALSE))
+def test_true_false_attributes_spell_out_the_boolean(name):
+    assert str(Div(**{name: True})) == f'<div {name}="true"></div>'
+    assert str(Div(**{name: False})) == f'<div {name}="false"></div>'
+    assert str(Div(**{name: None})) == "<div></div>"
+    assert str(Div(**{name: "x"})) == f'<div {name}="x"></div>'

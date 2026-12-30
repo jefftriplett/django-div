@@ -28,7 +28,8 @@ Rendering happens on `str()`, so `print(tag)`, f-strings, and
 ## Attributes
 
 Python spellings are translated to HTML ones: a trailing underscore is
-dropped, and remaining underscores become hyphens.
+dropped, and remaining underscores become hyphens. A lone `_`, which
+hyperscript uses, is left alone.
 
 | Python | HTML |
 | --- | --- |
@@ -70,7 +71,7 @@ checks them against every attribute name MDN tracks, for HTML and SVG both.
 
 ### Boolean attributes
 
-For attributes other than `aria-*`, `True` renders the attribute bare.
+For most attributes, `True` renders the attribute bare.
 `False` and `None` drop it entirely, which
 means you can pass a flag straight through.
 
@@ -87,6 +88,10 @@ ARIA attributes use explicit string values: `aria_expanded=False` renders
 `aria-pressed="true"`. `None` still omits the attribute. This applies to
 both Python spellings and literal `aria-*` keys.
 
+`contenteditable`, `draggable`, `spellcheck`, and `writingsuggestions` do the
+same, because HTML gives them the values `true` and `false` rather than making
+them boolean attributes: `spellcheck=False` renders `spellcheck="false"`.
+
 ### `class` and `style` take structures
 
 `class` accepts a string, any iterable, or a mapping of name to condition:
@@ -98,7 +103,7 @@ Div(class_={"btn": True, "is-active": False})  # class="btn"
 ```
 
 `style` accepts a string or a mapping, with property names normalized the
-same way as attributes:
+same way as attributes. Custom properties (`--brand_color`) are left as written:
 
 ```python
 Div(style={"color": "red", "font_size": "2rem"})
@@ -132,7 +137,7 @@ Div(
 
 ### Collections flatten
 
-Lists, tuples, sets, ranges, and any iterator are flattened, so
+Lists, tuples, sets, ranges, dict views, and any iterator are flattened, so
 comprehensions and generators splat in without unpacking.
 
 ```python
@@ -244,7 +249,8 @@ difference rather than leaving it to you.
 ### Void elements
 
 `br`, `img`, `input`, `hr`, and friends self-close and cannot have children.
-Passing children raises instead of silently dropping them.
+Passing children raises instead of silently dropping them, and so does
+rendering one whose `children` list was changed afterwards.
 
 ```python
 Br()                          # <br />
@@ -257,7 +263,8 @@ Br("text")
 ### Raw text elements
 
 `script` and `style` hold code, not text, so their content is **not**
-escaped. Escaping it would change what the code means: `if (a < b)` is not
+escaped. Neither is that of `iframe`, `noembed`, `noframes`, and `xmp`, where a
+browser shows `&lt;` as it is written. Escaping it would change what the code means: `if (a < b)` is not
 `if (a &lt; b)`.
 
 ```python
@@ -265,14 +272,32 @@ Script("if (a < b) { go() }")   # <script>if (a < b) { go() }</script>
 Style("a > b { color: red }")   # <style>a > b { color: red }</style>
 ```
 
-Because nothing escapes a raw text element except its own closing tag,
-content containing that closing tag would break out of the element, and for
+Content containing the element's own closing tag would break out of the element, and for
 a `<script>`, the rest would run as markup. django-div refuses rather than
 mangling it:
 
 ```python
 str(Script("</script><script>alert(1)</script>"))
 # ValueError: <script> content cannot contain '</script'; it would end the element
+```
+
+A script can also fail to close. After `<!--` and then `<script`, with no
+`-->` to follow, a browser reads the closing tag as more script, and the rest
+of the page with it. That is refused too. In a JavaScript string, write
+`<\!--`, which means the same thing:
+
+```python
+str(Script("var a = '<!--<script>'"))     # ValueError
+str(Script(r"var a = '<\!--<script>'"))   # renders
+```
+
+Inside an `<svg>` or `<math>`, a browser reads these elements as ordinary
+markup. Their content is escaped there, and it means the same code:
+
+```python
+Svg = tag_class("svg")
+Svg(Style("a > b { fill: red }"))
+# <svg><style>a &gt; b { fill: red }</style></svg>
 ```
 
 !!! warning "Interpolating into a script"
@@ -286,7 +311,8 @@ str(Script("</script><script>alert(1)</script>"))
 
 `pre` and `textarea` have significant whitespace. This only affects parsing (see
 [Parsing HTML](parsing.md)), since building preserves exactly what you
-pass.
+pass. A browser skips one newline right after the start tag, so content that
+begins with one is rendered with another in front of it.
 
 ## Elements not in the list
 

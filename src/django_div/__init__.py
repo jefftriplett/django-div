@@ -15,7 +15,8 @@ Or parse one back out of markup, and get the same kind of tree::
 Text children are escaped. Void tags self-close. Attribute names are
 normalized (``class_`` -> ``class``, ``data_id`` -> ``data-id``), ``True``
 renders bare, and ``False``/``None`` drop the attribute entirely, except
-ARIA booleans render explicit "true"/"false" values.
+that ARIA attributes and the few HTML ones like ``draggable`` render booleans
+as explicit "true"/"false" values.
 """
 
 from __future__ import annotations
@@ -23,10 +24,17 @@ from __future__ import annotations
 import json
 import re
 import warnings
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import (
+    Callable,
+    ItemsView,
+    Iterable,
+    Iterator,
+    KeysView,
+    ValuesView,
+)
 from contextvars import ContextVar
 from functools import cache
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 from typing import Annotated, Any, Literal
 
@@ -36,6 +44,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializeAsAny,
+    field_serializer,
     field_validator,
 )
 from pydantic_core import core_schema
@@ -161,8 +170,21 @@ PARSERS = ("lxml", "html5lib", "html.parser")
 PRE_ELEMENTS = frozenset({"pre", "textarea"})
 
 #: Elements whose content is raw text, never HTML-escaped on render. Escaping
-#: these would corrupt them: ``if (a < b)`` is not ``if (a &lt; b)``.
-RAW_TEXT_ELEMENTS = frozenset({"script", "style"})
+#: these would corrupt them: ``if (a < b)`` is not ``if (a &lt; b)``. That
+#: holds in HTML only: inside an <svg> or <math> they are ordinary elements,
+#: and render escaped. <plaintext> is left out, since nothing closes it.
+RAW_TEXT_ELEMENTS = frozenset(
+    {"iframe", "noembed", "noframes", "script", "style", "xmp"}
+)
+
+#: Elements that switch a browser out of HTML's parsing rules, and what is
+#: inside each that switches it back. An <annotation-xml> may or may not,
+#: depending on its attributes, so nothing in it is trusted to.
+_FOREIGN_ELEMENTS = {
+    "annotation-xml": frozenset[str](),
+    "math": frozenset({"mi", "mn", "mo", "ms", "mtext"}),
+    "svg": frozenset({"desc", "foreignobject", "title"}),
+}
 
 #: A cheap first look for a document wrapper in source text, before paying
 #: for a real tokenizer pass: see explicit_wrappers().
@@ -287,6 +309,16 @@ _SVG_ELEMENTS = {
 #: SVG elements whose children are HTML again, so the tables stop applying.
 _SVG_HTML_POINTS = frozenset({"desc", "foreignObject", "title"})
 
+#: A script start tag as the tokenizer sees one inside a script's comment.
+SCRIPT_START_RE = re.compile(r"<script[ \t\n\f\r/>]", re.IGNORECASE)
+
+#: Attributes that spell out "true" and "false", as aria-* does. Left bare
+#: or left out, each means something other than what the boolean said:
+#: ``draggable`` alone is not draggable, and no ``spellcheck`` is not off.
+_TRUE_FALSE_ATTRS = frozenset(
+    {"contenteditable", "draggable", "spellcheck", "writingsuggestions"}
+)
+
 #: Tag name -> generated class, for rebuilding a typed tree from a dump.
 TAG_CLASSES: dict[str, type[Tag]] = {}
 
@@ -360,6 +392,51 @@ def marker() -> Callable[[str], str]:
     except ImportError:
         return lambda value: value
     return mark_safe
+
+
+def content_context(tag: str, foreign: str | None) -> str | None:
+    """Which foreign element the children of ``tag`` belong to, if any.
+
+    ``foreign`` is the answer for ``tag`` itself: a key of
+    _FOREIGN_ELEMENTS, or None in plain HTML. It decides whether <style> and
+    friends hold raw text or markup. In doubt it says foreign, which means
+    escaping, and escaped text is never live.
+    """
+    name = tag.lower()
+    if foreign is None:
+        if name in ("malignmark", "mglyph"):
+            return "math"  # stay MathML where the elements around them do not
+        return name if name in _FOREIGN_ELEMENTS else None
+    if foreign == "math" and name == "annotation-xml":
+        return name
+    return None if name in _FOREIGN_ELEMENTS[foreign] else foreign
+
+
+def foreign_text(text: str) -> str:
+    """The text a browser sees in a <style> or <script> inside an <svg>.
+
+    lxml and html.parser read those as raw text everywhere. In foreign
+    content they are not: character references count, and so do CDATA
+    sections, which SVG files wrap their stylesheets in.
+    """
+    parts = []
+    while True:
+        before, opener, rest = text.partition("<![CDATA[")
+        parts.append(unescape(before))
+        if not opener:
+            return "".join(parts)
+        inside, _, text = rest.partition("]]>")
+        parts.append(inside)
+
+
+@cache
+def lazy_type() -> type | None:
+    """The base of Django's lazy proxies, or None without Django."""
+    try:
+        from django.utils.functional import Promise
+    except ImportError:
+        return None
+    return Promise
 
 
 @cache
@@ -505,7 +582,20 @@ def is_collection(value: Any) -> bool:
     ``__iter__``, and Django's lazy translation proxies have one, so
     ``Div(gettext_lazy("Hi"))`` would render one Text per character.
     """
-    return isinstance(value, (list, tuple, set, frozenset, Iterator, range))
+    return isinstance(
+        value,
+        (
+            list,
+            tuple,
+            set,
+            frozenset,
+            Iterator,
+            range,
+            KeysView,
+            ValuesView,
+            ItemsView,
+        ),
+    )
 
 
 def iter_children(children: Iterable[Any]) -> Iterator[HtmlItem]:
@@ -543,7 +633,12 @@ def normalize_attr(name: str) -> str:
     with_attrs(), and the search methods. ``attrs`` itself holds HTML
     spellings and renders them as they are, so a name read out of parsed
     markup, underscores and all, goes back out unchanged.
+
+    A lone ``_`` is itself: hyperscript keeps its code in an attribute of
+    that name.
     """
+    if name == "_":
+        return name
     return name.removesuffix("_").replace("_", "-")
 
 
@@ -573,29 +668,31 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
 
     # Elements are converted shallow and their children attached from this
     # queue afterwards, so document depth is not bounded by the Python stack.
-    pending: list[tuple[Any, Tag, bool]] = []
+    pending: list[tuple[Any, Tag, bool, str | None]] = []
 
     # Everything bs4 keeps as a string that is not text on the page.
     not_text = (SoupComment, SoupDoctype, SoupInstruction, CData, Declaration)
 
-    def convert(node: Any, *, verbatim: bool = False) -> HtmlItem | None:
+    def convert(
+        node: Any, *, verbatim: bool = False, foreign: str | None = None
+    ) -> HtmlItem | None:
         if isinstance(node, SoupDoctype):
-            return Doctype(content=str(node))
+            return Doctype(type="doctype", content=str(node))
         if isinstance(node, SoupComment):
-            return Comment(content=str(node))
+            return Comment(type="comment", content=str(node))
         # HTML has no processing instructions, CDATA sections (outside
         # foreign content), or declarations: the spec reads each as a bogus
         # comment, and so do lxml and html5lib. html.parser reports them as
         # their own string types, which would otherwise land on the page as
         # text, so they are spelled the way the other two spell them.
         if isinstance(node, SoupInstruction):
-            return Comment(content=f"?{node}")
+            return Comment(type="comment", content=f"?{node}")
         if isinstance(node, CData):
-            return Comment(content=f"[CDATA[{node}]]")
+            return Comment(type="comment", content=f"[CDATA[{node}]]")
         if isinstance(node, Declaration):
-            return Comment(content=str(node))
+            return Comment(type="comment", content=str(node))
         if isinstance(node, NavigableString):
-            return Text(content=str(node))
+            return Text(type="text", content=str(node))
         if isinstance(node, SoupTag):
             # A tokenizer accepts attribute names that cannot be written
             # back (<div a"b=1>), and rendering refuses them. Dropped here,
@@ -605,21 +702,30 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
                 for key, value in node.attrs.items()
                 if ATTR_NAME_RE.match(key)
             }
-            cls = TAG_CLASSES.get(node.name, Tag)
+            # html.parser lets a NUL through in a tag name, which could not be
+            # written back. The standard replaces it, as the others do.
+            name = node.name.replace("\x00", "\ufffd")
+            cls = TAG_CLASSES.get(name, Tag)
             # model_construct, around every constructor: the names are
             # already HTML spellings, so normalizing them as if they were
             # Python keywords would rewrite data_x to data-x, and parsing
             # reports what a document already contains, which is nobody's
             # choice of element, so a deprecated tag here must not warn.
-            item = cls.model_construct(tag=node.name, attrs=attrs, children=[])
-            pending.append((node, item, verbatim))
+            item = cls.model_construct(tag=name, attrs=attrs, children=[])
+            if node.name not in VOID_ELEMENTS:  # see hoist_from_voids()
+                pending.append((node, item, verbatim, foreign))
             return item
         return None
 
     def convert_children(
-        nodes: list[Any], *, verbatim: bool = False, root: bool = False
+        nodes: list[Any],
+        *,
+        verbatim: bool = False,
+        root: bool = False,
+        foreign: str | None = None,
     ) -> list[HtmlItem]:
         items: list[HtmlItem] = []
+        nodes = hoist_from_voids(nodes)
         for index, node in enumerate(nodes):
             if not verbatim and is_blank_text(node):
                 # Whitespace between two siblings is a word break, so keep one
@@ -630,12 +736,28 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
                 between = 0 < index < len(nodes) - 1
                 alone = len(nodes) == 1 and not root and "\n" not in node
                 if between or alone:
-                    items.append(Text(content=" "))
+                    items.append(Text(type="text", content=" "))
                 continue
-            item = convert(node, verbatim=verbatim)
+            item = convert(node, verbatim=verbatim, foreign=foreign)
             if item is not None:
                 items.append(item)
         return items
+
+    def hoist_from_voids(nodes: list[Any]) -> list[Any]:
+        """Put what a parser nested in a void element after it instead.
+
+        lxml does not know that <wbr>, <source>, <track>, and <embed> are
+        void, so it reads ``a<wbr>b`` as a <wbr> containing "b". A void
+        element renders no children, and the text would be lost.
+        """
+        hoisted = []
+        stack = list(reversed(nodes))
+        while stack:
+            node = stack.pop()
+            hoisted.append(node)
+            if isinstance(node, SoupTag) and node.name in VOID_ELEMENTS:
+                stack.extend(reversed(node.contents))
+        return hoisted
 
     def is_blank_text(node: Any) -> bool:
         is_plain_string = isinstance(node, NavigableString) and not isinstance(
@@ -691,15 +813,32 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
             stack.extend((child, inside) for child in item.children)
 
     soup = BeautifulSoup(html, parser or best_parser())
+    follows_standard = soup.builder.NAME == "html5lib"
     roots = convert_children(soup.contents, root=True)
     while pending:
-        soup_node, item, verbatim = pending.pop()
+        soup_node, item, verbatim, foreign = pending.pop()
+        name = soup_node.name
         # Verbatim is inherited: whitespace is significant in the whole
         # subtree of a <pre>, including inside the spans a syntax
         # highlighter wraps around each line, not just its direct children.
         item.children = convert_children(
-            soup_node.contents, verbatim=verbatim or soup_node.name in PRE_ELEMENTS
+            soup_node.contents,
+            verbatim=verbatim or name in PRE_ELEMENTS,
+            foreign=content_context(name, foreign),
         )
+        if follows_standard or not item.children:
+            continue
+        # Two things html5lib does and the others leave undone.
+        first = item.children[0]
+        if name in PRE_ELEMENTS and isinstance(first, Text):
+            # A newline right after the start tag is not content.
+            first.content = re.sub(r"\A(?:\r\n?|\n)", "", first.content)
+            if not first.content:
+                del item.children[0]
+        elif foreign is not None and name in RAW_TEXT_ELEMENTS:
+            for child in item.children:
+                if isinstance(child, Text):
+                    child.content = foreign_text(child.content)
     restore_svg_case(roots)
     return unwrap_implicit(roots)
 
@@ -708,7 +847,9 @@ def render_attrs(attrs: dict[str, Any]) -> str:
     """Render an attribute dict, leading space included, or ``""`` if empty."""
     parts = []
     for name, value in attrs.items():
-        if name.startswith("aria-") and isinstance(value, bool):
+        if isinstance(value, bool) and (
+            name.startswith("aria-") or name.lower() in _TRUE_FALSE_ATTRS
+        ):
             value = "true" if value else "false"
         if value is False or value is None:
             continue
@@ -778,15 +919,49 @@ def render_style(value: Any) -> str:
     """Accept a string or a {property: value} mapping for ``style``.
 
     Property names are normalized too, so ``{"font_size": "2rem"}`` becomes
-    ``font-size: 2rem``.
+    ``font-size: 2rem``. Custom properties are not: ``--brand_color`` and
+    ``--brand-color`` are two different ones.
     """
     if not isinstance(value, dict):
         return str(value)
     return "; ".join(
-        f"{normalize_attr(name)}: {item}"
+        f"{name if name.startswith('--') else normalize_attr(name)}: {item}"
         for name, item in value.items()
         if item is not None and item is not False
     )
+
+
+def resolve_lazy(value: Any) -> Any:
+    """Django's lazy strings as the text they stand for, at any depth."""
+    promise = lazy_type()
+    if promise is None:
+        return value
+    if isinstance(value, promise):
+        return str(value)
+    if isinstance(value, dict):
+        return {resolve_lazy(k): resolve_lazy(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [resolve_lazy(item) for item in value]
+    return value
+
+
+def script_swallows_end_tag(content: str) -> bool:
+    """Would a browser read past the ``</script>`` that follows ``content``?
+
+    Inside a script, ``<!--`` and then ``<script`` puts the tokenizer in a
+    state where the next ``</script>`` is only more script, and so is the
+    page after it. ``-->`` is the way back out. ``content`` is assumed to
+    hold no ``</script`` of its own, which render_raw_text() refuses first.
+    """
+    start = content.find("<!--")
+    while start != -1:
+        # From the dashes of the opener, which may double as the closer's:
+        # <!--> and <!---> are both complete.
+        end = content.find("-->", start + 2)
+        if end == -1:
+            return SCRIPT_START_RE.search(content, start) is not None
+        start = content.find("<!--", end + 3)
+    return False
 
 
 def tag_class(tag: str, *, name: str | None = None) -> type[Tag]:
@@ -803,7 +978,7 @@ def tag_class(tag: str, *, name: str | None = None) -> type[Tag]:
         warn_element(tag)
         Tag.__init__(self, tag, *children, **attrs)
 
-    __init__.__pydantic_base_init__ = True  # see Tag.__init__
+    __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute] - see Tag.__init__
 
     cls = type(
         name,
@@ -1096,10 +1271,15 @@ class _Container(HtmlItem):
         # The root is already inside its base renderer (possibly via super()).
         # Only descendants need dispatch to custom __str__ implementations.
         stack: list[Any] = [self]
+        # See content_context(). A one-item tuple on the stack puts back the
+        # value from before an element that changed it.
+        foreign: str | None = None
         while stack:
             node = stack.pop()
             if isinstance(node, str):
                 parts.append(node)
+            elif isinstance(node, tuple):
+                foreign = node[0]
             elif isinstance(node, Fragment) and (
                 node is self or type(node).__str__ is Fragment.__str__
             ):
@@ -1110,14 +1290,28 @@ class _Container(HtmlItem):
                 check_tag_name(node.tag)
                 attrs = render_attrs(node.attrs)
                 if node.is_void:
+                    if node.children:
+                        # Construction refuses these; the list is still open
+                        # to anyone, and dropping them would hide it.
+                        raise ValueError(
+                            f"<{node.tag}> is a void element and cannot have children"
+                        )
                     parts.append(f"<{node.tag}{attrs} />")
-                elif node.is_raw_text:
+                elif node.is_raw_text and foreign is None:
                     parts.append(
                         f"<{node.tag}{attrs}>{node.render_raw_text()}</{node.tag}>"
                     )
                 else:
                     parts.append(f"<{node.tag}{attrs}>")
+                    if node.tag in PRE_ELEMENTS and node.starts_with_newline():
+                        # A browser skips the first newline, so it takes two
+                        # to show one.
+                        parts.append("\n")
                     stack.append(f"</{node.tag}>")
+                    inside = content_context(node.tag, foreign)
+                    if inside != foreign:
+                        stack.append((foreign,))
+                        foreign = inside
                     stack.extend(reversed(node.children))
             else:
                 # A leaf, or a subclass with its own __str__ to honor.
@@ -1148,7 +1342,7 @@ class Fragment(_Container):
             children=list(iter_children(items)) if children is None else children,
         )
 
-    __init__.__pydantic_base_init__ = True  # see Tag.__init__
+    __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute] - see Tag.__init__
 
     def __call__(self, *children: Any) -> Fragment:
         """Return a shallow copy with more children."""
@@ -1210,7 +1404,7 @@ class Tag(_Container):
     # carries; with it, validation fills the fields directly and never comes
     # through here, so a constructor call is always markup being authored.
     # tests/test_django_div.py holds Pydantic to that.
-    __init__.__pydantic_base_init__ = True
+    __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute]
 
     @field_validator("attrs")
     @classmethod
@@ -1218,6 +1412,12 @@ class Tag(_Container):
         # Retain values before shallow copies or serialization can consume them.
         _class_value(attrs)
         return attrs
+
+    @field_serializer("attrs", when_used="json")
+    def _resolve_lazy_attrs(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        # A lazy child became Text when the tree was built. A lazy attribute
+        # stays lazy until it is rendered, or written out here.
+        return resolve_lazy(attrs)
 
     @property
     def classes(self) -> list[str]:
@@ -1266,12 +1466,22 @@ class Tag(_Container):
         _class_value(clone.attrs)
         return clone
 
+    def starts_with_newline(self) -> bool:
+        """Is a line break the very first thing in this element?"""
+        for child in _unwrap_fragments(self.children):
+            if not isinstance(child, (Text, Raw)):
+                return False
+            if child.content:
+                return child.content[0] in "\r\n"
+        return False
+
     def render_raw_text(self) -> str:
         """Render <script>/<style> content without HTML-escaping it.
 
-        Nothing can escape a raw text element except its own closing tag, so
-        a child containing one would break out and, for a <script>, run as
-        markup. That is refused rather than mangled.
+        A child containing the element's own closing tag would break out
+        and, for a <script>, run as markup. A <script> can also fail to
+        close: see script_swallows_end_tag(). Both are refused rather than
+        mangled.
         """
         content = "".join(
             child.content if isinstance(child, (Text, Raw)) else str(child)
@@ -1281,6 +1491,12 @@ class Tag(_Container):
             raise ValueError(
                 f"<{self.tag}> content cannot contain '</{self.tag}'; "
                 f"it would end the element"
+            )
+        if self.tag == "script" and script_swallows_end_tag(content):
+            raise ValueError(
+                "<script> content cannot contain '<!--' followed by '<script' "
+                "with no '-->' after them; the browser would ignore the closing "
+                "tag. In a JavaScript string, write '<\\!--' instead"
             )
         return content
 
@@ -1478,7 +1694,7 @@ del _tag, _cls, _lines
 BUILTIN_TAGS = frozenset(_TAGS)
 
 
-class JsonScript(Script):  # noqa: F821 - Script is generated by the loop above
+class JsonScript(Script):  # noqa: F821  # ty: ignore[unresolved-reference] - generated above
     """A script holding JSON data for JavaScript to read with JSON.parse.
 
     Models are dumped in JSON mode with aliases and null values preserved.
@@ -1501,10 +1717,10 @@ class JsonScript(Script):  # noqa: F821 - Script is generated by the loop above
         ).translate(JSON_LD_ESCAPES)
         Tag.__init__(self, "script", content, **{"type": "application/json", **attrs})
 
-    __init__.__pydantic_base_init__ = True  # see Tag.__init__
+    __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute] - see Tag.__init__
 
 
-class JsonLd(Script):  # noqa: F821 - Script is generated by the loop above
+class JsonLd(Script):  # noqa: F821  # ty: ignore[unresolved-reference] - generated above
     """A ``<script type="application/ld+json">`` holding ``data``.
 
     Takes any Pydantic model, a dict, a list, or a mix of them::
@@ -1540,4 +1756,4 @@ class JsonLd(Script):  # noqa: F821 - Script is generated by the loop above
             **{"type": "application/ld+json", **attrs},
         )
 
-    __init__.__pydantic_base_init__ = True  # see Tag.__init__
+    __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute] - see Tag.__init__
