@@ -172,6 +172,9 @@ WRAPPER_RE = re.compile(r"<(html|head|body)\b", re.IGNORECASE)
 #: restoring validator leaves that one pass alone: see HtmlItem.
 _BUILDING: ContextVar[bool] = ContextVar("django_div_building", default=False)
 
+#: A script start tag as the tokenizer sees one inside a script's comment.
+SCRIPT_START_RE = re.compile(r"<script[ \t\n\f\r/>]", re.IGNORECASE)
+
 #: Tag name -> generated class, for rebuilding a typed tree from a dump.
 TAG_CLASSES: dict[str, type[Tag]] = {}
 
@@ -465,22 +468,22 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
 
     def convert(node: Any, *, verbatim: bool = False) -> HtmlItem | None:
         if isinstance(node, SoupDoctype):
-            return Doctype(content=str(node))
+            return Doctype(type="doctype", content=str(node))
         if isinstance(node, SoupComment):
-            return Comment(content=str(node))
+            return Comment(type="comment", content=str(node))
         # HTML has no processing instructions, CDATA sections (outside
         # foreign content), or declarations: the spec reads each as a bogus
         # comment, and so do lxml and html5lib. html.parser reports them as
         # their own string types, which would otherwise land on the page as
         # text, so they are spelled the way the other two spell them.
         if isinstance(node, SoupInstruction):
-            return Comment(content=f"?{node}")
+            return Comment(type="comment", content=f"?{node}")
         if isinstance(node, CData):
-            return Comment(content=f"[CDATA[{node}]]")
+            return Comment(type="comment", content=f"[CDATA[{node}]]")
         if isinstance(node, Declaration):
-            return Comment(content=str(node))
+            return Comment(type="comment", content=str(node))
         if isinstance(node, NavigableString):
-            return Text(content=str(node))
+            return Text(type="text", content=str(node))
         if isinstance(node, SoupTag):
             # A tokenizer accepts attribute names that cannot be written
             # back (<div a"b=1>), and rendering refuses them. Dropped here,
@@ -515,7 +518,7 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
                 between = 0 < index < len(nodes) - 1
                 alone = len(nodes) == 1 and not root and "\n" not in node
                 if between or alone:
-                    items.append(Text(content=" "))
+                    items.append(Text(type="text", content=" "))
                 continue
             item = convert(node, verbatim=verbatim)
             if item is not None:
@@ -648,6 +651,25 @@ def render_style(value: Any) -> str:
     )
 
 
+def script_swallows_end_tag(content: str) -> bool:
+    """Would a browser read past the ``</script>`` that follows ``content``?
+
+    Inside a script, ``<!--`` and then ``<script`` puts the tokenizer in a
+    state where the next ``</script>`` is only more script, and so is the
+    page after it. ``-->`` is the way back out. ``content`` is assumed to
+    hold no ``</script`` of its own, which render_raw_text() refuses first.
+    """
+    start = content.find("<!--")
+    while start != -1:
+        # From the dashes of the opener, which may double as the closer's:
+        # <!--> and <!---> are both complete.
+        end = content.find("-->", start + 2)
+        if end == -1:
+            return SCRIPT_START_RE.search(content, start) is not None
+        start = content.find("<!--", end + 3)
+    return False
+
+
 def tag_class(tag: str, *, name: str | None = None) -> type[Tag]:
     """Build a Tag subclass bound to one tag name, so ``Div(...)`` works.
 
@@ -662,7 +684,7 @@ def tag_class(tag: str, *, name: str | None = None) -> type[Tag]:
         warn_element(tag)
         Tag.__init__(self, tag, *children, **attrs)
 
-    __init__.__pydantic_base_init__ = True  # see Tag.__init__
+    __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute] - see Tag.__init__
 
     cls = type(
         name,
@@ -1007,7 +1029,7 @@ class Fragment(_Container):
             children=list(iter_children(items)) if children is None else children,
         )
 
-    __init__.__pydantic_base_init__ = True  # see Tag.__init__
+    __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute] - see Tag.__init__
 
     def __call__(self, *children: Any) -> Fragment:
         """Return a shallow copy with more children."""
@@ -1069,7 +1091,7 @@ class Tag(_Container):
     # carries; with it, validation fills the fields directly and never comes
     # through here, so a constructor call is always markup being authored.
     # tests/test_django_div.py holds Pydantic to that.
-    __init__.__pydantic_base_init__ = True
+    __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute]
 
     @field_validator("attrs")
     @classmethod
@@ -1128,9 +1150,10 @@ class Tag(_Container):
     def render_raw_text(self) -> str:
         """Render <script>/<style> content without HTML-escaping it.
 
-        Nothing can escape a raw text element except its own closing tag, so
-        a child containing one would break out and, for a <script>, run as
-        markup. That is refused rather than mangled.
+        A child containing the element's own closing tag would break out
+        and, for a <script>, run as markup. A <script> can also fail to
+        close: see script_swallows_end_tag(). Both are refused rather than
+        mangled.
         """
         content = "".join(
             child.content if isinstance(child, (Text, Raw)) else str(child)
@@ -1140,6 +1163,12 @@ class Tag(_Container):
             raise ValueError(
                 f"<{self.tag}> content cannot contain '</{self.tag}'; "
                 f"it would end the element"
+            )
+        if self.tag == "script" and script_swallows_end_tag(content):
+            raise ValueError(
+                "<script> content cannot contain '<!--' followed by '<script' "
+                "with no '-->' after them; the browser would ignore the closing "
+                "tag. In a JavaScript string, write '<\\!--' instead"
             )
         return content
 
@@ -1337,7 +1366,7 @@ del _tag, _cls, _lines
 BUILTIN_TAGS = frozenset(_TAGS)
 
 
-class JsonScript(Script):  # noqa: F821 - Script is generated by the loop above
+class JsonScript(Script):  # noqa: F821  # ty: ignore[unresolved-reference] - generated above
     """A script holding JSON data for JavaScript to read with JSON.parse.
 
     Models are dumped in JSON mode with aliases and null values preserved.
@@ -1360,10 +1389,10 @@ class JsonScript(Script):  # noqa: F821 - Script is generated by the loop above
         ).translate(JSON_LD_ESCAPES)
         Tag.__init__(self, "script", content, **{"type": "application/json", **attrs})
 
-    __init__.__pydantic_base_init__ = True  # see Tag.__init__
+    __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute] - see Tag.__init__
 
 
-class JsonLd(Script):  # noqa: F821 - Script is generated by the loop above
+class JsonLd(Script):  # noqa: F821  # ty: ignore[unresolved-reference] - generated above
     """A ``<script type="application/ld+json">`` holding ``data``.
 
     Takes any Pydantic model, a dict, a list, or a mix of them::
@@ -1399,4 +1428,4 @@ class JsonLd(Script):  # noqa: F821 - Script is generated by the loop above
             **{"type": "application/ld+json", **attrs},
         )
 
-    __init__.__pydantic_base_init__ = True  # see Tag.__init__
+    __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute] - see Tag.__init__

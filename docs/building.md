@@ -265,14 +265,23 @@ Script("if (a < b) { go() }")   # <script>if (a < b) { go() }</script>
 Style("a > b { color: red }")   # <style>a > b { color: red }</style>
 ```
 
-Because nothing escapes a raw text element except its own closing tag,
-content containing that closing tag would break out of the element, and for
+Content containing the element's own closing tag would break out of the element, and for
 a `<script>`, the rest would run as markup. django-div refuses rather than
 mangling it:
 
 ```python
 str(Script("</script><script>alert(1)</script>"))
 # ValueError: <script> content cannot contain '</script'; it would end the element
+```
+
+A script can also fail to close. After `<!--` and then `<script`, with no
+`-->` to follow, a browser reads the closing tag as more script, and the rest
+of the page with it. That is refused too. In a JavaScript string, write
+`<\!--`, which means the same thing:
+
+```python
+str(Script("var a = '<!--<script>'"))     # ValueError
+str(Script(r"var a = '<\!--<script>'"))   # renders
 ```
 
 !!! warning "Interpolating into a script"

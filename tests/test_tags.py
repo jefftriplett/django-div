@@ -62,7 +62,7 @@ def test_status_sets_match_mdn():
 
 def test_elements_without_an_mdn_page_match_mdn():
     """A null mdn_url upstream is why a docstring carries no link."""
-    assert django_div._UNDOCUMENTED == compat.UNDOCUMENTED
+    assert django_div._UNDOCUMENTED == compat.UNDOCUMENTED  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.parametrize(
@@ -404,17 +404,16 @@ def test_documented_element_table_matches_class_and_category(tag):
 
 @pytest.mark.parametrize("tag", TAGS)
 def test_builtin_docstrings_link_to_mdn(tag):
-    if tag in django_div._UNDOCUMENTED:
+    if tag in django_div._UNDOCUMENTED:  # ty: ignore[missing-attribute]
         pytest.skip("MDN has no page for this element yet")
-    assert (
-        f"developer.mozilla.org/en-US/docs/Web/HTML/Element/{tag}"
-        in TAG_CLASSES[tag].__doc__
+    assert f"developer.mozilla.org/en-US/docs/Web/HTML/Element/{tag}" in (
+        TAG_CLASSES[tag].__doc__ or ""
     )
 
 
 @pytest.mark.parametrize("tag", sorted(DEPRECATED_ELEMENTS | EXPERIMENTAL_ELEMENTS))
 def test_docstrings_say_which_elements_are_not_current(tag):
-    doc = TAG_CLASSES[tag].__doc__
+    doc = TAG_CLASSES[tag].__doc__ or ""
     expected = "Deprecated" if tag in DEPRECATED_ELEMENTS else "Experimental"
     assert expected in doc
 

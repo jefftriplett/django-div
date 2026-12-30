@@ -37,8 +37,9 @@ def test_stub_all_matches_runtime_all():
             isinstance(node, ast.Assign)
             and isinstance(node.targets[0], ast.Name)
             and node.targets[0].id == "__all__"
+            and isinstance(node.value, ast.List)
         ):
-            stub_all = {constant.value for constant in node.value.elts}
+            stub_all = set(ast.literal_eval(node.value))
             break
     else:
         raise AssertionError("stub has no __all__")

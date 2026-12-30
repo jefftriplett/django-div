@@ -73,7 +73,9 @@ def test_deep_mixed_fragments_render_and_walk_iteratively():
     tip.children.append(P("end"))
     assert str(root) == "<div>" * 1500 + "<p>end</p>" + "</div>" * 1500
     assert len(list(root.walk())) == 3003
-    assert root.find("p").text == "end"
+    found = root.find("p")
+    assert found is not None
+    assert found.text == "end"
 
 
 def test_fragment_honors_custom_renderers():
