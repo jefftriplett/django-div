@@ -114,6 +114,10 @@ Tag(name, *children, **attrs)
 `render()`
 :   The markup, as a `SafeString` when Django is installed.
 
+`starts_with_newline()`
+:   Whether a line break is the first thing in the element. In `pre` and
+    `textarea`, rendering writes one more, since a browser skips the first.
+
 `render_raw_text()`
 :   Content of a raw text element. Raises if it contains the element's own
     closing tag, or if a `<script>` would not close at it.
@@ -309,7 +313,7 @@ turn up in tracebacks, not because a caller should need them.
 | `EXPERIMENTAL_ELEMENTS` | Elements not settled across engines |
 | `ITEM_CLASSES` | Discriminator to leaf class |
 | `VOID_ELEMENTS` | Elements that self-close |
-| `RAW_TEXT_ELEMENTS` | `script`, `style` |
+| `RAW_TEXT_ELEMENTS` | `iframe`, `noembed`, `noframes`, `script`, `style`, `xmp` |
 | `PRE_ELEMENTS` | `pre`, `textarea` |
 | `HTML_WHITESPACE` | The characters HTML collapses: space, tab, LF, FF, CR |
 | `DOCUMENT_ELEMENTS` | `html`, `head`, `body` |
@@ -437,7 +441,7 @@ current: `deprecated` and `experimental`.
 | `Hr` | `<hr>` | void |
 | `Html` | `<html>` |  |
 | `I` | `<i>` |  |
-| `Iframe` | `<iframe>` |  |
+| `Iframe` | `<iframe>` | raw text |
 | `Img` | `<img>` | void |
 | `Input` | `<input>` | void |
 | `Ins` | `<ins>` |  |
@@ -458,8 +462,8 @@ current: `deprecated` and `experimental`.
 | `Model` | `<model>` | experimental |
 | `Nav` | `<nav>` |  |
 | `Nobr` | `<nobr>` | deprecated |
-| `Noembed` | `<noembed>` | deprecated |
-| `Noframes` | `<noframes>` | deprecated |
+| `Noembed` | `<noembed>` | raw text, deprecated |
+| `Noframes` | `<noframes>` | raw text, deprecated |
 | `Noscript` | `<noscript>` |  |
 | `Object` | `<object>` |  |
 | `Ol` | `<ol>` |  |
@@ -514,7 +518,7 @@ current: `deprecated` and `experimental`.
 | `Var` | `<var>` |  |
 | `Video` | `<video>` |  |
 | `Wbr` | `<wbr>` | void |
-| `Xmp` | `<xmp>` | deprecated |
+| `Xmp` | `<xmp>` | raw text, deprecated |
 
 ## `django_div.markdown`
 

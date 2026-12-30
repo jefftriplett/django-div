@@ -126,7 +126,8 @@ earlier generator used, so old links keep working.
 3.15, including the free-threaded builds `3.14t` and `3.15t`, all against
 Django 6.1. Python 3.12 also runs against Django 5.2 and 6.0, so every
 supported Python and every supported Django gets tested without the full
-cross product. The same file runs lint.
+cross product. The same file runs lint, and the tests once more on the oldest
+dependency versions `pyproject.toml` allows.
 
 Read the Docs builds and deploys the documentation. `.readthedocs.yaml`
 configures it, and it runs the same `zensical build` as `just docs-build`, with

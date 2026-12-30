@@ -191,7 +191,8 @@ from_html("<p>a<span> </span>b</p>")    # <p>a<span> </span>b</p>
 from_html("<ul>\n</ul>")                # <ul></ul>
 ```
 
-Inside `pre` and `textarea`, whitespace is significant and kept verbatim.
+Inside `pre` and `textarea`, whitespace is significant and kept verbatim. The
+one exception is a newline right after the start tag, which HTML ignores.
 
 ## Comments and doctypes
 

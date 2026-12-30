@@ -34,7 +34,7 @@ from collections.abc import (
 )
 from contextvars import ContextVar
 from functools import cache
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 from typing import Annotated, Any, Literal
 
@@ -170,8 +170,21 @@ PARSERS = ("lxml", "html5lib", "html.parser")
 PRE_ELEMENTS = frozenset({"pre", "textarea"})
 
 #: Elements whose content is raw text, never HTML-escaped on render. Escaping
-#: these would corrupt them: ``if (a < b)`` is not ``if (a &lt; b)``.
-RAW_TEXT_ELEMENTS = frozenset({"script", "style"})
+#: these would corrupt them: ``if (a < b)`` is not ``if (a &lt; b)``. That
+#: holds in HTML only: inside an <svg> or <math> they are ordinary elements,
+#: and render escaped. <plaintext> is left out, since nothing closes it.
+RAW_TEXT_ELEMENTS = frozenset(
+    {"iframe", "noembed", "noframes", "script", "style", "xmp"}
+)
+
+#: Elements that switch a browser out of HTML's parsing rules, and what is
+#: inside each that switches it back. An <annotation-xml> may or may not,
+#: depending on its attributes, so nothing in it is trusted to.
+_FOREIGN_ELEMENTS = {
+    "annotation-xml": frozenset[str](),
+    "math": frozenset({"mi", "mn", "mo", "ms", "mtext"}),
+    "svg": frozenset({"desc", "foreignobject", "title"}),
+}
 
 #: A cheap first look for a document wrapper in source text, before paying
 #: for a real tokenizer pass: see explicit_wrappers().
@@ -264,6 +277,41 @@ def marker() -> Callable[[str], str]:
     except ImportError:
         return lambda value: value
     return mark_safe
+
+
+def content_context(tag: str, foreign: str | None) -> str | None:
+    """Which foreign element the children of ``tag`` belong to, if any.
+
+    ``foreign`` is the answer for ``tag`` itself: a key of
+    _FOREIGN_ELEMENTS, or None in plain HTML. It decides whether <style> and
+    friends hold raw text or markup. In doubt it says foreign, which means
+    escaping, and escaped text is never live.
+    """
+    name = tag.lower()
+    if foreign is None:
+        if name in ("malignmark", "mglyph"):
+            return "math"  # stay MathML where the elements around them do not
+        return name if name in _FOREIGN_ELEMENTS else None
+    if foreign == "math" and name == "annotation-xml":
+        return name
+    return None if name in _FOREIGN_ELEMENTS[foreign] else foreign
+
+
+def foreign_text(text: str) -> str:
+    """The text a browser sees in a <style> or <script> inside an <svg>.
+
+    lxml and html.parser read those as raw text everywhere. In foreign
+    content they are not: character references count, and so do CDATA
+    sections, which SVG files wrap their stylesheets in.
+    """
+    parts = []
+    while True:
+        before, opener, rest = text.partition("<![CDATA[")
+        parts.append(unescape(before))
+        if not opener:
+            return "".join(parts)
+        inside, _, text = rest.partition("]]>")
+        parts.append(inside)
 
 
 @cache
@@ -505,12 +553,14 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
 
     # Elements are converted shallow and their children attached from this
     # queue afterwards, so document depth is not bounded by the Python stack.
-    pending: list[tuple[Any, Tag, bool]] = []
+    pending: list[tuple[Any, Tag, bool, str | None]] = []
 
     # Everything bs4 keeps as a string that is not text on the page.
     not_text = (SoupComment, SoupDoctype, SoupInstruction, CData, Declaration)
 
-    def convert(node: Any, *, verbatim: bool = False) -> HtmlItem | None:
+    def convert(
+        node: Any, *, verbatim: bool = False, foreign: str | None = None
+    ) -> HtmlItem | None:
         if isinstance(node, SoupDoctype):
             return Doctype(type="doctype", content=str(node))
         if isinstance(node, SoupComment):
@@ -537,20 +587,27 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
                 for key, value in node.attrs.items()
                 if ATTR_NAME_RE.match(key)
             }
-            cls = TAG_CLASSES.get(node.name, Tag)
+            # html.parser lets a NUL through in a tag name, which could not be
+            # written back. The standard replaces it, as the others do.
+            name = node.name.replace("\x00", "\ufffd")
+            cls = TAG_CLASSES.get(name, Tag)
             # model_construct, around every constructor: the names are
             # already HTML spellings, so normalizing them as if they were
             # Python keywords would rewrite data_x to data-x, and parsing
             # reports what a document already contains, which is nobody's
             # choice of element, so a deprecated tag here must not warn.
-            item = cls.model_construct(tag=node.name, attrs=attrs, children=[])
+            item = cls.model_construct(tag=name, attrs=attrs, children=[])
             if node.name not in VOID_ELEMENTS:  # see hoist_from_voids()
-                pending.append((node, item, verbatim))
+                pending.append((node, item, verbatim, foreign))
             return item
         return None
 
     def convert_children(
-        nodes: list[Any], *, verbatim: bool = False, root: bool = False
+        nodes: list[Any],
+        *,
+        verbatim: bool = False,
+        root: bool = False,
+        foreign: str | None = None,
     ) -> list[HtmlItem]:
         items: list[HtmlItem] = []
         nodes = hoist_from_voids(nodes)
@@ -566,7 +623,7 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
                 if between or alone:
                     items.append(Text(type="text", content=" "))
                 continue
-            item = convert(node, verbatim=verbatim)
+            item = convert(node, verbatim=verbatim, foreign=foreign)
             if item is not None:
                 items.append(item)
         return items
@@ -616,15 +673,32 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
         return unwrapped
 
     soup = BeautifulSoup(html, parser or best_parser())
+    follows_standard = soup.builder.NAME == "html5lib"
     roots = convert_children(soup.contents, root=True)
     while pending:
-        soup_node, item, verbatim = pending.pop()
+        soup_node, item, verbatim, foreign = pending.pop()
+        name = soup_node.name
         # Verbatim is inherited: whitespace is significant in the whole
         # subtree of a <pre>, including inside the spans a syntax
         # highlighter wraps around each line, not just its direct children.
         item.children = convert_children(
-            soup_node.contents, verbatim=verbatim or soup_node.name in PRE_ELEMENTS
+            soup_node.contents,
+            verbatim=verbatim or name in PRE_ELEMENTS,
+            foreign=content_context(name, foreign),
         )
+        if follows_standard or not item.children:
+            continue
+        # Two things html5lib does and the others leave undone.
+        first = item.children[0]
+        if name in PRE_ELEMENTS and isinstance(first, Text):
+            # A newline right after the start tag is not content.
+            first.content = re.sub(r"\A(?:\r\n?|\n)", "", first.content)
+            if not first.content:
+                del item.children[0]
+        elif foreign is not None and name in RAW_TEXT_ELEMENTS:
+            for child in item.children:
+                if isinstance(child, Text):
+                    child.content = foreign_text(child.content)
     return unwrap_implicit(roots)
 
 
@@ -1056,10 +1130,15 @@ class _Container(HtmlItem):
         # The root is already inside its base renderer (possibly via super()).
         # Only descendants need dispatch to custom __str__ implementations.
         stack: list[Any] = [self]
+        # See content_context(). A one-item tuple on the stack puts back the
+        # value from before an element that changed it.
+        foreign: str | None = None
         while stack:
             node = stack.pop()
             if isinstance(node, str):
                 parts.append(node)
+            elif isinstance(node, tuple):
+                foreign = node[0]
             elif isinstance(node, Fragment) and (
                 node is self or type(node).__str__ is Fragment.__str__
             ):
@@ -1077,13 +1156,21 @@ class _Container(HtmlItem):
                             f"<{node.tag}> is a void element and cannot have children"
                         )
                     parts.append(f"<{node.tag}{attrs} />")
-                elif node.is_raw_text:
+                elif node.is_raw_text and foreign is None:
                     parts.append(
                         f"<{node.tag}{attrs}>{node.render_raw_text()}</{node.tag}>"
                     )
                 else:
                     parts.append(f"<{node.tag}{attrs}>")
+                    if node.tag in PRE_ELEMENTS and node.starts_with_newline():
+                        # A browser skips the first newline, so it takes two
+                        # to show one.
+                        parts.append("\n")
                     stack.append(f"</{node.tag}>")
+                    inside = content_context(node.tag, foreign)
+                    if inside != foreign:
+                        stack.append((foreign,))
+                        foreign = inside
                     stack.extend(reversed(node.children))
             else:
                 # A leaf, or a subclass with its own __str__ to honor.
@@ -1237,6 +1324,15 @@ class Tag(_Container):
         # or serialization can consume them.
         _class_value(clone.attrs)
         return clone
+
+    def starts_with_newline(self) -> bool:
+        """Is a line break the very first thing in this element?"""
+        for child in _unwrap_fragments(self.children):
+            if not isinstance(child, (Text, Raw)):
+                return False
+            if child.content:
+                return child.content[0] in "\r\n"
+        return False
 
     def render_raw_text(self) -> str:
         """Render <script>/<style> content without HTML-escaping it.

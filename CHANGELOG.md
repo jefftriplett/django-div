@@ -7,6 +7,11 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 
 ### Security
 
+- `<style>`, `<script>`, and other raw text elements are escaped inside an
+  `<svg>` or `<math>`, where a browser reads them as markup. With html5lib,
+  `<svg><style>&lt;img onerror=...&gt;</style></svg>` parsed and rendered as a
+  live tag. lxml and `html.parser` now read character references and CDATA
+  sections there too.
 - `to_markdown()` escapes text that Markdown would read as markup. Text such
   as `&lt;img onerror=...&gt;` came out as a live tag, which ran if the
   Markdown was rendered with HTML allowed, and `# no` became a heading.
@@ -16,6 +21,9 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 - `contenteditable`, `draggable`, `spellcheck`, and `writingsuggestions`
   render `True` and `False` as `"true"` and `"false"`. Bare `draggable` is not
   draggable, and leaving `spellcheck` out does not turn it off.
+- The `parse`, `html5`, and `markdown` extras need beautifulsoup4 4.13 and
+  lxml 6.0 or newer. Older ones read some malformed markup differently.
+  ([#60](https://github.com/jefftriplett/django-div/issues/60))
 - An `async` component raises a `TypeError`. It used to render the coroutine's
   `repr()`.
 
@@ -47,6 +55,21 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
   ([#53](https://github.com/jefftriplett/django-div/issues/53))
 - Rendering a void element that was given children after it was built raises
   instead of dropping them. ([#54](https://github.com/jefftriplett/django-div/issues/54))
+- `iframe`, `noembed`, `noframes`, and `xmp` are raw text elements, and are no
+  longer escaped once more on every round trip.
+  ([#56](https://github.com/jefftriplett/django-div/issues/56))
+- A `pre` or `textarea` that starts with a newline keeps it in a browser, and
+  `parse()` ignores the one HTML says to ignore.
+  ([#57](https://github.com/jefftriplett/django-div/issues/57))
+- `parse()` replaces a NUL in a tag name, which `html.parser` lets through.
+  ([#58](https://github.com/jefftriplett/django-div/issues/58))
+- `to_markdown()` has no depth limit.
+  ([#59](https://github.com/jefftriplett/django-div/issues/59))
+- `to_markdown()` moves spaces out of `**bold **`, keeps headings on one line,
+  keeps a `<br>` in a `<pre>`, and writes a `<menu>` as a list.
+  ([#55](https://github.com/jefftriplett/django-div/issues/55))
+- `to_markdown()` no longer drops the text around a `<code>` in a `<pre>`, a
+  list placed directly in another, or `<dl>` groups wrapped in a `<div>`.
 - A component can name `csrf_token` as a parameter, or read it from its
   context, without a context processor being configured.
 - A component that returns a list or a generator renders its items. It used

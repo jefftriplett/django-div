@@ -1,6 +1,7 @@
 import pytest
 
 from django_div import (
+    RAW_TEXT_ELEMENTS,
     VOID_ELEMENTS,
     A,
     Br,
@@ -23,6 +24,7 @@ from django_div import (
     from_html,
     normalize_attr,
     parse,
+    tag_class,
 )
 
 
@@ -1192,3 +1194,76 @@ def test_parsing_sources_stay_siblings(parser):
         '<picture><source srcset="a" /><source srcset="b" /><img src="c" /></picture>'
     )
     assert str(from_html(html, parser=parser)) == html
+
+
+# --- raw text, and where it is not raw ---------------------------------------
+
+LIVE = "<img src=x onerror=alert(1)>"
+FOREIGN = [
+    "<svg><{0}>&lt;img src=x onerror=alert(1)&gt;</{0}></svg>",
+    "<math><{0}>&lt;img src=x onerror=alert(1)&gt;</{0}></math>",
+    "<svg><g><{0}>&lt;img src=x onerror=alert(1)&gt;</{0}></g></svg>",
+    "<math><annotation-xml><{0}>&lt;img src=x onerror=alert(1)&gt;</{0}>"
+    "</annotation-xml></math>",
+    "<math><mi><mglyph><{0}>&lt;img src=x onerror=alert(1)&gt;</{0}>"
+    "</mglyph></mi></math>",
+]
+
+
+@ALL_PARSERS
+@pytest.mark.parametrize("html", FOREIGN)
+@pytest.mark.parametrize("tag", sorted(RAW_TEXT_ELEMENTS))
+def test_escaped_text_in_foreign_content_never_comes_back_live(parser, html, tag):
+    source = html.format(tag)
+    assert from_html(source, parser="html5lib").find("img") is None
+    rendered = str(from_html(source, parser=parser))
+    assert from_html(rendered, parser="html5lib").find("img") is None
+    assert str(from_html(rendered, parser=parser)) == rendered
+
+
+def test_raw_text_elements_built_inside_svg_are_escaped():
+    svg = tag_class("svg")
+    escaped = "&lt;img src=x onerror=alert(1)&gt;"
+    assert str(svg(Style(LIVE))) == f"<svg><style>{escaped}</style></svg>"
+    # Back in HTML, inside the svg and after it.
+    html = Div(svg(Tag("foreignObject", Style("a > b"))), Style("a > b"))
+    assert str(html).count("<style>a > b</style>") == 2
+
+
+@ALL_PARSERS
+def test_stylesheets_in_svg_mean_the_same_after_a_round_trip(parser):
+    for css in ("a > b", "a &gt; b", "<![CDATA[a > b]]>"):
+        tree = from_html(f"<svg><style>{css}</style></svg>", parser=parser)
+        assert tree.text == "a > b"
+        assert str(tree) == "<svg><style>a &gt; b</style></svg>"
+
+
+@ALL_PARSERS
+@pytest.mark.parametrize("tag", ["iframe", "noembed", "noframes", "xmp"])
+def test_raw_text_is_stable_over_round_trips(parser, tag):
+    html = f"<{tag}>a &lt; b</{tag}>"
+    once = str(from_html(html, parser=parser))
+    assert str(from_html(once, parser=parser)) == once
+    with pytest.raises(ValueError, match="would end the element"):
+        str(Tag(tag, f"</{tag}>"))
+
+
+@ALL_PARSERS
+@pytest.mark.parametrize("tag", ["pre", "textarea"])
+def test_leading_newlines_survive(parser, tag):
+    for text in ("foo", "\nfoo", "\n\nfoo", "\n"):
+        tree = Tag(tag, text)
+        assert from_html(str(tree), parser="html5lib").text == text
+        assert from_html(str(tree), parser=parser).text == text
+    assert from_html(f"<{tag}>\nfoo</{tag}>", parser=parser).text == "foo"
+    assert str(Tag(tag, Fragment("", "\na"))) == f"<{tag}>\n\na</{tag}>"
+
+
+def test_a_newline_inside_a_child_of_pre_is_left_alone():
+    assert str(Tag("pre", Span("\na"))) == "<pre><span>\na</span></pre>"
+
+
+@ALL_PARSERS
+def test_a_nul_in_a_tag_name_still_renders(parser):
+    tree = Fragment(*parse("<div\x00a>x</div\x00a>", parser=parser))
+    assert "x" in str(tree)
