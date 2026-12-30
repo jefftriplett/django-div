@@ -70,9 +70,9 @@ release *ARGS:
 @test *ARGS:
 	uv run pytest {{ ARGS }}
 
-# type-check a caller's use of the public API against the stub
+# type-check the project with ty, through the same hook lint runs
 @typecheck:
-	uv run --with 'mypy==2.5.0' mypy --strict tests/typing_usage.py
+	uv run prek run ty --all-files
 
 @update-hooks:
 	uv run prek auto-update

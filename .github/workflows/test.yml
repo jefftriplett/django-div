@@ -44,4 +44,3 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v7
       - run: uv run prek run --all-files
-      - run: uv run --with 'mypy==2.5.0' mypy --strict tests/typing_usage.py

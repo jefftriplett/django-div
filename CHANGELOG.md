@@ -12,13 +12,16 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
   top-level module named `home`, and fail if that import did. A component
   can no longer be named `html`, `txt`, or `xml`.
 
+- The lint hooks type-check the project with ty.
+
 ### Fixed
 
 - A `<script>` holding `<!--` and then `<script`, with no `-->` after them,
   raises on render. A browser ignores the closing tag of such a script and
   reads the rest of the page as code.
 - The type stub accepts `Raw(content=...)`, `Text(content=...)`,
-  `Comment(content=...)`, and `Doctype()`. It used to require `type`.
+  `Comment(content=...)`, and `Doctype()`, which used to require `type`, and
+  elements as the first child of a class made by `tag_class()`.
 
 ## 2026.12.1 - 2026-12-07
 

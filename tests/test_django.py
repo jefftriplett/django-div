@@ -239,7 +239,7 @@ def test_explicit_context_overrides_processors(request_):
             lambda request: {"title": "second", "extra": "second"},
         ]
     )
-    template = Template(component, backend)
+    template = Template(component, backend)  # ty: ignore[invalid-argument-type]
     context = {"title": "view", "request": "explicit request"}
     assert template.render(context, request_) == "<div>view</div>"
     assert seen == {**context, "extra": "second"}

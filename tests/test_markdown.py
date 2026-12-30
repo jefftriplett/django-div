@@ -386,7 +386,12 @@ def test_list_partition_does_not_compare_subtrees():
         def __eq__(self, other):
             raise AssertionError("partition must not compare trees")
 
-    nested = [NoEquality(Li(str(i))) for i in range(20)]
+    # A subclass of a model gets its fields as a synthesized constructor in a
+    # type checker's eyes, whatever __init__ it inherits.
+    nested = [
+        NoEquality(Li(str(i)))  # ty: ignore[missing-argument, too-many-positional-arguments]
+        for i in range(20)
+    ]
     tree = Ul(Li("parent", *nested, " tail"))
     # Document order is kept: text after the nested lists comes after them.
     assert to_markdown(tree) == (
