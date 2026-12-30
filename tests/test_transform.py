@@ -78,6 +78,7 @@ def test_transform_removes_replaces_and_unwraps():
         return node
 
     result = tree.transform(visitor)
+    assert isinstance(result, Div)
     assert str(result) == "<div><p>keep</p><p>new one</p><p>new two</p></div>"
     assert all(
         not isinstance(node, P) or not node.text.startswith("new") for node in seen
@@ -88,10 +89,8 @@ def test_transform_removes_replaces_and_unwraps():
 
 def test_transform_root_leaf_and_empty_fragment():
     assert P("hello").transform(lambda node: None) is None
-    assert (
-        str(Text(content="hello").transform(lambda node: P(node.content)))
-        == "<p>hello</p>"
-    )
+    text = Text(content="hello")
+    assert str(text.transform(lambda node: P(text.content))) == "<p>hello</p>"
     empty = Fragment()
     copy = empty.transform(lambda node: node)
     assert isinstance(copy, Fragment)
@@ -103,7 +102,9 @@ def test_transform_shared_occurrences_are_independent_and_attrs_shallow():
     shared = P("hello", style={"color": "red"})
     tree = Div(shared, shared)
     result = tree.transform(lambda node: node)
+    assert isinstance(result, Div)
     first, second = result.children
+    assert isinstance(first, P) and isinstance(second, P)
     assert first is not second and first is not shared
     assert first.children[0] is not second.children[0]
     assert first.attrs is not shared.attrs
@@ -117,6 +118,7 @@ def test_transform_handles_deep_trees():
         current.children.append(child)
         current = child
     result = tree.transform(lambda node: node)
+    assert isinstance(result, Div)
     assert str(result) == str(tree)
     assert len(list(result.walk())) == 3001
 
@@ -124,7 +126,7 @@ def test_transform_handles_deep_trees():
 def test_transform_rejects_invalid_results_and_preserves_source_on_error():
     tree = Div(P("hello"))
     with pytest.raises(TypeError, match="HtmlItem or None"):
-        tree.transform(lambda node: "not a node")
+        tree.transform(lambda node: "not a node")  # ty: ignore[invalid-argument-type]
 
     def visitor(node):
         if isinstance(node, P):

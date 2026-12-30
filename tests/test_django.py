@@ -239,7 +239,7 @@ def test_explicit_context_overrides_processors(request_):
             lambda request: {"title": "second", "extra": "second"},
         ]
     )
-    template = Template(component, backend)
+    template = Template(component, backend)  # ty: ignore[invalid-argument-type]
     context = {"title": "view", "request": "explicit request"}
     assert template.render(context, request_) == "<div>view</div>"
     assert seen == {**context, "extra": "second"}
@@ -327,3 +327,13 @@ def test_component_returning_none_renders_nothing():
 def test_required_positional_only_parameter_is_named_in_the_error():
     with pytest.raises(TypeError, match=r"needs_a_positional\(\).*'title'"):
         render_to_string("tests.components.needs_a_positional", {"title": "x"})
+
+
+@pytest.mark.parametrize("name", ["bystander.html", "bystander.txt", "bystander.xml"])
+def test_file_names_do_not_import_a_module(name, tmp_path, monkeypatch):
+    from django.template import engines
+
+    (tmp_path / "bystander.py").write_text("raise RuntimeError('imported')")
+    monkeypatch.syspath_prepend(tmp_path)
+    with pytest.raises(TemplateDoesNotExist):
+        engines["django_div"].get_template(name)

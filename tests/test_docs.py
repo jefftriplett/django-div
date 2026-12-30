@@ -55,9 +55,10 @@ def test_documented_just_recipes_match_the_justfile():
 
 def test_documented_ci_python_versions_match_the_workflow():
     workflow = read(".github/workflows/test.yml")
-    versions = re.search(r"python-version: \[(.+?)\]", workflow).group(1)
+    matrix = re.search(r"python-version: \[(.+?)\]", workflow)
+    assert matrix is not None
     page = read("docs/contributing.md")
-    for version in re.findall(r'"([\d.t]+)"', versions):
+    for version in re.findall(r'"([\d.t]+)"', matrix[1]):
         assert version in page, version
 
 

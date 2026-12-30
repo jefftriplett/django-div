@@ -22,7 +22,7 @@ JSON_LD_ESCAPES: dict[int, str]
 PARSERS: tuple[str, ...]
 PRE_ELEMENTS: frozenset[str]
 RAW_TEXT_ELEMENTS: frozenset[str]
-TAG_CLASSES: dict[str, type[Tag]]
+TAG_CLASSES: dict[str, type[_Element]]
 TAG_NAME_RE: re.Pattern[str]
 VOID_ELEMENTS: frozenset[str]
 
@@ -35,7 +35,7 @@ def marker() -> Callable[[str], str]: ...
 def normalize_attr(name: str) -> str: ...
 def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]: ...
 def render_json_ld(data: Any) -> str: ...
-def tag_class(tag: str, *, name: str | None = None) -> type[Tag]: ...
+def tag_class(tag: str, *, name: str | None = None) -> type[_Element]: ...
 def warn_element(tag: str) -> None: ...
 
 class DeprecatedElementWarning(DeprecationWarning): ...
@@ -51,14 +51,21 @@ class HtmlItem(BaseModel):
 class Comment(HtmlItem):
     type: Literal["comment"]
     content: str
+    def __init__(
+        self, *, content: str, type: Literal["comment"] = "comment"
+    ) -> None: ...
 
 class Doctype(HtmlItem):
     type: Literal["doctype"]
     content: str
+    def __init__(
+        self, *, content: str = "html", type: Literal["doctype"] = "doctype"
+    ) -> None: ...
 
 class Raw(HtmlItem):
     type: Literal["raw"]
     content: str
+    def __init__(self, *, content: str, type: Literal["raw"] = "raw") -> None: ...
 
 class _Container(HtmlItem):
     children: list[HtmlItem]
@@ -105,9 +112,15 @@ class Tag(_Container):
     def __call__(self, *children: Any) -> Tag: ...
     def with_attrs(self, /, **attrs: Any) -> Tag: ...
 
+# Only in this stub: the constructor every class made by tag_class() has,
+# which takes children first where Tag takes the element name.
+class _Element(Tag):
+    def __init__(self, *children: Any, **attrs: Any) -> None: ...
+
 class Text(HtmlItem):
     type: Literal["text"]
     content: str
+    def __init__(self, *, content: str, type: Literal["text"] = "text") -> None: ...
 
 class A(Tag):
     def __init__(self, *children: Any, **attrs: Any) -> None: ...

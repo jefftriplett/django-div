@@ -526,8 +526,9 @@ def test_tag_name_is_checked_again_on_render():
     with pytest.raises(ValueError, match="invalid tag name"):
         str(constructed)
 
-    nested = Div(Tag("span"))
-    nested.children[0].tag = evil
+    child = Tag("span")
+    nested = Div(child)
+    child.tag = evil
     with pytest.raises(ValueError, match="invalid tag name"):
         str(nested)
 
@@ -542,7 +543,9 @@ def test_comment_edge_content_survives_json_round_trip():
     tree = Div(Comment(content=">--x-"))
     restored = Tag.model_validate_json(tree.model_dump_json())
     assert str(restored) == str(tree)
-    assert restored.children[0].content == ">--x-", "content stored verbatim"
+    comment = restored.children[0]
+    assert isinstance(comment, Comment)
+    assert comment.content == ">--x-", "content stored verbatim"
 
 
 # --- doctypes ----------------------------------------------------------------
@@ -887,12 +890,14 @@ def test_processing_instructions_and_cdata_are_comments(parser):
     # reports them as string types of their own, which used to become text.
     items = parse("<p>a</p><?php echo 1 ?><![CDATA[x<y]]>", parser=parser)
     assert [type(item) for item in items] == [P, Comment, Comment]
-    assert [item.content for item in items[1:]] == ["?php echo 1 ?", "[CDATA[x<y]]"]
+    comments = [item.content for item in items if isinstance(item, Comment)]
+    assert comments == ["?php echo 1 ?", "[CDATA[x<y]]"]
 
 
 def test_a_declaration_is_a_comment_under_html_parser():
     items = parse("<p>a</p><!ELEMENT br EMPTY>", parser="html.parser")
     assert [type(item) for item in items] == [P, Comment]
+    assert isinstance(items[1], Comment)
     assert items[1].content == "ELEMENT br EMPTY"
 
 
@@ -1099,3 +1104,41 @@ def test_trees_copy_and_pickle():
     tree = full_tree()
     assert pickle.loads(pickle.dumps(tree)) == tree
     assert copy.deepcopy(tree) == tree
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "var a = '<!--<script>'",
+        "<!-- <SCRIPT src=x",
+        "<!-- a --><!-- <script/",
+        "<!--><!--<script>",
+    ],
+)
+def test_script_that_would_swallow_the_page_is_refused(content):
+    with pytest.raises(ValueError, match="ignore the closing"):
+        str(Script(content))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<!-- hide\nx()\n// -->",
+        "<!-- <script> -->",
+        "<!--><script>",
+        "<!---><script>",
+        "<script>",
+        "<!-- <scripted>",
+        "<!--<script",
+        r"var a = '<\!--<script>'",
+    ],
+)
+def test_script_that_closes_normally_still_renders(content):
+    page = str(Div(Script(content), P("after")))
+    parsed = from_html(page, parser="html5lib")
+    assert parsed.find("p").text == "after"
+    assert parsed.find("script").text == content
+
+
+def test_style_has_no_such_state():
+    assert str(Style("<!--<script>")) == "<style><!--<script></style>"

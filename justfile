@@ -69,5 +69,9 @@ release *ARGS:
 @test *ARGS:
 	uv run pytest {{ ARGS }}
 
+# type-check the project with ty, through the same hook lint runs
+@typecheck:
+	uv run prek run ty --all-files
+
 @update-hooks:
 	uv run prek auto-update

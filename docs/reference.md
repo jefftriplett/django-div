@@ -116,7 +116,7 @@ Tag(name, *children, **attrs)
 
 `render_raw_text()`
 :   Content of a raw text element. Raises if it contains the element's own
-    closing tag.
+    closing tag, or if a `<script>` would not close at it.
 
 `__call__(*children)`
 :   A **copy** with more children appended. Void elements reject children
