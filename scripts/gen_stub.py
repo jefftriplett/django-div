@@ -73,14 +73,21 @@ class HtmlItem(BaseModel):
 class Comment(HtmlItem):
     type: Literal["comment"]
     content: str
+    def __init__(
+        self, *, content: str, type: Literal["comment"] = "comment"
+    ) -> None: ...
 
 class Doctype(HtmlItem):
     type: Literal["doctype"]
     content: str
+    def __init__(
+        self, *, content: str = "html", type: Literal["doctype"] = "doctype"
+    ) -> None: ...
 
 class Raw(HtmlItem):
     type: Literal["raw"]
     content: str
+    def __init__(self, *, content: str, type: Literal["raw"] = "raw") -> None: ...
 
 class _Container(HtmlItem):
     children: list[HtmlItem]
@@ -130,6 +137,7 @@ class Tag(_Container):
 class Text(HtmlItem):
     type: Literal["text"]
     content: str
+    def __init__(self, *, content: str, type: Literal["text"] = "text") -> None: ...
 """
 
 

@@ -37,6 +37,10 @@ from django.utils.safestring import mark_safe
 
 from django_div import HtmlItem, Raw
 
+#: Endings that mean a file. "home.html" is also a dotted path, to ``html``
+#: in a module ``home``, and reading it as one would import a stranger.
+_FILE_SUFFIXES = (".html", ".txt", ".xml")
+
 __all__ = [
     "Component",
     "DjangoDivTemplates",
@@ -202,8 +206,11 @@ class DjangoDivTemplates(BaseEngine):
         # is answered without an import: import_module would read a leading
         # dot as a relative import and raise TypeError, which is not the
         # exception that sends Django on to the next engine.
+        # A bare file name ("home.html") is spelled like a dotted path, so it
+        # is told apart by its suffix.
         parts = template_name.split(".")
-        if len(parts) < 2 or not all(part.isidentifier() for part in parts):
+        is_file = template_name.endswith(_FILE_SUFFIXES)
+        if is_file or len(parts) < 2 or not all(part.isidentifier() for part in parts):
             raise TemplateDoesNotExist(template_name, backend=self)
         module_path, attribute = ".".join(parts[:-1]), parts[-1]
         try:

@@ -70,5 +70,9 @@ release *ARGS:
 @test *ARGS:
 	uv run pytest {{ ARGS }}
 
+# type-check a caller's use of the public API against the stub
+@typecheck:
+	uv run --with 'mypy==2.5.0' mypy --strict tests/typing_usage.py
+
 @update-hooks:
 	uv run prek auto-update

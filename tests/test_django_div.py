@@ -1099,3 +1099,41 @@ def test_trees_copy_and_pickle():
     tree = full_tree()
     assert pickle.loads(pickle.dumps(tree)) == tree
     assert copy.deepcopy(tree) == tree
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "var a = '<!--<script>'",
+        "<!-- <SCRIPT src=x",
+        "<!-- a --><!-- <script/",
+        "<!--><!--<script>",
+    ],
+)
+def test_script_that_would_swallow_the_page_is_refused(content):
+    with pytest.raises(ValueError, match="ignore the closing"):
+        str(Script(content))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<!-- hide\nx()\n// -->",
+        "<!-- <script> -->",
+        "<!--><script>",
+        "<!---><script>",
+        "<script>",
+        "<!-- <scripted>",
+        "<!--<script",
+        r"var a = '<\!--<script>'",
+    ],
+)
+def test_script_that_closes_normally_still_renders(content):
+    page = str(Div(Script(content), P("after")))
+    parsed = from_html(page, parser="html5lib")
+    assert parsed.find("p").text == "after"
+    assert parsed.find("script").text == content
+
+
+def test_style_has_no_such_state():
+    assert str(Style("<!--<script>")) == "<style><!--<script></style>"

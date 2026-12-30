@@ -23,6 +23,7 @@ group: pytest, ruff, prek, Django, and both parser backends.
 | `just docs-build` | Build the docs into `site/`, plus llms.txt |
 | `just example` | Run `examples/example.py` |
 | `just stub` | Regenerate `src/django_div/__init__.pyi` |
+| `just typecheck` | Check documented calls against the stub with mypy |
 | `just compat` | Refresh the MDN compat snapshot the tests read |
 | `just install-hooks` | Install the prek git hooks |
 | `just update-hooks` | Update pinned hook versions |

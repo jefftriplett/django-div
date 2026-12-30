@@ -172,6 +172,9 @@ WRAPPER_RE = re.compile(r"<(html|head|body)\b", re.IGNORECASE)
 #: restoring validator leaves that one pass alone: see HtmlItem.
 _BUILDING: ContextVar[bool] = ContextVar("django_div_building", default=False)
 
+#: A script start tag as the tokenizer sees one inside a script's comment.
+SCRIPT_START_RE = re.compile(r"<script[ \t\n\f\r/>]", re.IGNORECASE)
+
 #: Tag name -> generated class, for rebuilding a typed tree from a dump.
 TAG_CLASSES: dict[str, type[Tag]] = {}
 
@@ -646,6 +649,25 @@ def render_style(value: Any) -> str:
         for name, item in value.items()
         if item is not None and item is not False
     )
+
+
+def script_swallows_end_tag(content: str) -> bool:
+    """Would a browser read past the ``</script>`` that follows ``content``?
+
+    Inside a script, ``<!--`` and then ``<script`` puts the tokenizer in a
+    state where the next ``</script>`` is only more script, and so is the
+    page after it. ``-->`` is the way back out. ``content`` is assumed to
+    hold no ``</script`` of its own, which render_raw_text() refuses first.
+    """
+    start = content.find("<!--")
+    while start != -1:
+        # From the dashes of the opener, which may double as the closer's:
+        # <!--> and <!---> are both complete.
+        end = content.find("-->", start + 2)
+        if end == -1:
+            return SCRIPT_START_RE.search(content, start) is not None
+        start = content.find("<!--", end + 3)
+    return False
 
 
 def tag_class(tag: str, *, name: str | None = None) -> type[Tag]:
@@ -1128,9 +1150,10 @@ class Tag(_Container):
     def render_raw_text(self) -> str:
         """Render <script>/<style> content without HTML-escaping it.
 
-        Nothing can escape a raw text element except its own closing tag, so
-        a child containing one would break out and, for a <script>, run as
-        markup. That is refused rather than mangled.
+        A child containing the element's own closing tag would break out
+        and, for a <script>, run as markup. A <script> can also fail to
+        close: see script_swallows_end_tag(). Both are refused rather than
+        mangled.
         """
         content = "".join(
             child.content if isinstance(child, (Text, Raw)) else str(child)
@@ -1140,6 +1163,12 @@ class Tag(_Container):
             raise ValueError(
                 f"<{self.tag}> content cannot contain '</{self.tag}'; "
                 f"it would end the element"
+            )
+        if self.tag == "script" and script_swallows_end_tag(content):
+            raise ValueError(
+                "<script> content cannot contain '<!--' followed by '<script' "
+                "with no '-->' after them; the browser would ignore the closing "
+                "tag. In a JavaScript string, write '<\\!--' instead"
             )
         return content
 
