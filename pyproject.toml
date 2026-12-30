@@ -69,9 +69,10 @@ dev = [
     "prek>=0.4",
     "pytest>=8.0",
     "ruff>=0.16",
-    { include-group = "docs" },
+    "zensical>=0.1.8",
 ]
-# On its own so Read the Docs can install it, locked, without the rest.
+# On its own so Read the Docs can install it, locked, without the rest. Listed
+# in dev again rather than included: bumpver cannot parse a table in a list.
 docs = [
     "zensical>=0.1.8",
 ]
