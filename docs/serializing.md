@@ -59,6 +59,9 @@ arguments (constructors, `with_attrs()`, the search methods); a key you set
 on the dict yourself, or one read out of parsed markup, is already the HTML
 name and goes out unchanged, underscores included.
 
+A lazy translation in an attribute stays lazy in the tree. JSON output holds
+the string for the language active when it is dumped.
+
 ## Loading
 
 `Tag.model_validate()` and `Tag.model_validate_json()` dispatch on `tag`, so

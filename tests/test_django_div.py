@@ -1,11 +1,13 @@
 import pytest
 
 from django_div import (
+    VOID_ELEMENTS,
     A,
     Br,
     Comment,
     Del,
     Div,
+    Fragment,
     Img,
     Input,
     Li,
@@ -1148,3 +1150,45 @@ def test_dict_views_flatten():
     items = {"a": Li("x"), "b": Li("y")}
     assert str(Ul(items.values())) == "<ul><li>x</li><li>y</li></ul>"
     assert str(Div(items.keys())) == "<div>ab</div>"
+
+
+def test_hyperscript_attribute():
+    tag = Div(**{"_": "on click"})
+    assert str(tag) == '<div _="on click"></div>'
+    assert str(from_html(str(tag))) == str(tag)
+    assert Div(tag).find(_="on click") is tag
+
+
+def test_style_leaves_custom_properties_as_written():
+    style = {"--brand_color": "red", "--a-b": 1, "font_size": "2rem"}
+    assert str(Div(style=style)) == (
+        '<div style="--brand_color: red; --a-b: 1; font-size: 2rem"></div>'
+    )
+
+
+def test_void_element_given_children_later_refuses_to_render():
+    tag = Br()
+    tag.children.append(Text(content="lost"))
+    with pytest.raises(ValueError, match="void element"):
+        str(Div(tag))
+
+
+@ALL_PARSERS
+@pytest.mark.parametrize("void", sorted(VOID_ELEMENTS - {"frame", "col"}))
+def test_parsing_keeps_what_follows_a_void_element(parser, void):
+    # <frame> and <col> are dropped or moved outside their own parents.
+    page = Fragment(
+        *parse(f"<div>a<{void}>b <i>c</i><{void}> d</div><p>e</p>", parser=parser)
+    )
+    assert page.text == "ab c de"
+    assert len(page.find_all(void)) == 2
+    assert not any(tag.children for tag in page.find_all(void))
+    assert str(Fragment(*parse(str(page), parser=parser))) == str(page)
+
+
+@ALL_PARSERS
+def test_parsing_sources_stay_siblings(parser):
+    html = (
+        '<picture><source srcset="a" /><source srcset="b" /><img src="c" /></picture>'
+    )
+    assert str(from_html(html, parser=parser)) == html
