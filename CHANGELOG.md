@@ -11,8 +11,13 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
   the other engines. `render(request, "home.html")` used to import a
   top-level module named `home`, and fail if that import did. A component
   can no longer be named `html`, `txt`, or `xml`.
-
 - The lint hooks type-check the project with ty.
+- `llms.txt`, `llms-full.txt`, and the Markdown copy of each page come from
+  Zensical's `llmstxt` plugin instead of `scripts/gen_llms.py`. `llms.txt`
+  now has sections and a description for every page, links between the
+  Markdown pages work, and notes and warnings keep their labels. A page's
+  Markdown is at `building/index.md`; `building.md` still works.
+- Read the Docs builds with the Zensical version in `uv.lock`.
 
 ### Fixed
 
