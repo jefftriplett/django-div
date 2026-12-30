@@ -10,15 +10,15 @@ build:
     python: "3.13"
   jobs:
     install:
-      # scripts/gen_llms.py runs django_div over the rendered site, so the
-      # package itself is a docs dependency, markdown extra included.
-      - pip install zensical ".[markdown]"
+      # The locked Zensical, so a docs build only changes when uv.lock does.
+      - pip install uv
+      - UV_PROJECT_ENVIRONMENT=$READTHEDOCS_VIRTUALENV_PATH uv sync --locked --only-group docs
     build:
       html:
+        # Also writes llms.txt, llms-full.txt, and an index.md for every page.
         - zensical build --clean --strict
-        # Zensical has no plugin API yet, so llms.txt, llms-full.txt and the
-        # per-page .md twins are generated from the rendered output here.
-        - python scripts/gen_llms.py site
     post_build:
+      # Pages used to be published as building.md; keep those links working.
+      - for page in site/*/index.md; do cp "$page" "$(dirname "$page").md"; done
       - mkdir -p $READTHEDOCS_OUTPUT/html/
       - cp --recursive site/* $READTHEDOCS_OUTPUT/html/

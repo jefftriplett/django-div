@@ -59,6 +59,32 @@ link = "https://github.com/jefftriplett/django-div"
 icon = "fontawesome/brands/python"
 link = "https://pypi.org/project/django-div/"
 
+# Writes llms.txt, llms-full.txt, and an index.md beside every page. A page
+# belongs in the nav and in one of these sections; tests/test_docs.py checks.
+[project.plugins.llmstxt]
+full_output = "llms-full.txt"
+
+[project.plugins.llmstxt.sections]
+"Docs" = [
+  { "index.md" = "Overview, installation, and a tour in one page" },
+  { "building.md" = "Elements, attributes, children, escaping, and raw markup" },
+  { "parsing.md" = "HTML into a tree: searching, transforming, parsers, and limits" },
+  { "serializing.md" = "Dumping trees to JSON and loading them back" },
+  { "markdown.md" = "Converting trees to Markdown and Markdown to trees" },
+  { "django.md" = "Components as templates, view helpers, and escaping" },
+]
+"Cookbooks" = [
+  { "cookbook.md" = "HTML recipes: components, SVG, JSON-LD, and scraping" },
+  { "django-cookbook.md" = "Recipes for forms, messages, and template tags" },
+  { "markdown-cookbook.md" = "Recipes for writing and reading Markdown" },
+]
+"Reference" = [
+  { "reference.md" = "Every public class, function, and constant" },
+]
+"Optional" = [
+  { "contributing.md" = "Development setup, tests, docs, and releasing" },
+]
+
 [project.markdown_extensions.abbr]
 [project.markdown_extensions.admonition]
 [project.markdown_extensions.attr_list]

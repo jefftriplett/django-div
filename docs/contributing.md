@@ -106,23 +106,18 @@ past.
 
 ## llms.txt
 
-`scripts/gen_llms.py` runs after `zensical build` and writes `llms.txt`,
-`llms-full.txt`, and a Markdown twin next to every page. Zensical has no
-plugin API yet, so it is a post-build step rather than a plugin.
+Zensical's `llmstxt` plugin writes `llms.txt`, `llms-full.txt`, and an
+`index.md` beside every page, as part of `zensical build`. It works from the
+rendered HTML, so admonitions and grid cards arrive as Markdown rather than
+raw `!!!` markers.
 
-It reads the **rendered HTML**, not `docs/*.md`. The docs use Zensical syntax
-that means nothing outside the renderer (admonitions, grid cards, content
-tabs), and a reader of the source would get raw `!!!` markers. Rendering first
-turns them into prose.
+The sections and the one-line description of each page are in `zensical.toml`,
+under `project.plugins.llmstxt`. A new page goes there as well as in the
+`nav`; a test fails if it is missing from either.
 
-The conversion itself is the library's own: each page goes through
-`from_html()`-style parsing and `django_div.markdown.to_markdown()`, so every
-docs build exercises both on real pages. The script only selects the
-`<article>`, prunes navigation, permalink anchors, and icon SVGs, and
-assembles `llms.txt`.
-
-Page order comes from the `nav` in `zensical.toml`. A page missing from the
-nav is appended alphabetically rather than dropped.
+Read the Docs serves the default version's `llms.txt` from the root of the
+domain. Its build also copies each page to the `building.md` spelling the
+earlier generator used, so old links keep working.
 
 ## CI
 
@@ -133,8 +128,8 @@ supported Python and every supported Django gets tested without the full
 cross product. The same file runs lint.
 
 Read the Docs builds and deploys the documentation. `.readthedocs.yaml`
-configures it, and it runs the same `zensical build` plus `gen_llms.py` steps
-as `just docs-build`.
+configures it, and it runs the same `zensical build` as `just docs-build`, with
+the Zensical version in `uv.lock`.
 
 ## Releasing
 
