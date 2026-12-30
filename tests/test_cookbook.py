@@ -52,6 +52,7 @@ from django_div import (
     tag_class,
 )
 from django_div.django import as_response, csrf_input
+from django_div.svg import Circle, Path, Svg, Use
 
 # ---------------------------------------------------------------------------
 # Building
@@ -188,8 +189,6 @@ def test_json_ld_from_a_pydantic_model():
 
 
 def icon(name, size=16):
-    Svg = tag_class("svg")
-    Use = tag_class("use")
     return Svg(
         Use(href=f"/static/icons.svg#{name}"),
         width=size,
@@ -206,9 +205,6 @@ def test_svg_icon():
 
 
 def test_inline_svg_keeps_the_attribute_case():
-    Svg = tag_class("svg")
-    Circle = tag_class("circle")
-    Path = tag_class("path")
     check = Svg(
         Circle(cx="12", cy="12", r="10", fill="none"),
         Path(d="M8 12l3 3 5-6"),

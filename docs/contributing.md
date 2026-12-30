@@ -22,7 +22,7 @@ group: pytest, ruff, prek, Django, and both parser backends.
 | `just docs` | Serve the docs with live reload |
 | `just docs-build` | Build the docs into `site/`, plus llms.txt |
 | `just example` | Run `examples/example.py` |
-| `just stub` | Regenerate `src/django_div/__init__.pyi` |
+| `just stub` | Regenerate `src/django_div/__init__.pyi` and `svg.pyi` |
 | `just typecheck` | Type-check with ty, one of the `just lint` hooks |
 | `just compat` | Refresh the MDN compat snapshot the tests read |
 | `just install-hooks` | Install the prek git hooks |
@@ -41,7 +41,8 @@ just test -k parse -x
 
 ```
 src/django_div/__init__.py   the library
-src/django_div/__init__.pyi  generated type stub, see `just stub`
+src/django_div/svg.py        the SVG element classes
+src/django_div/*.pyi         generated type stubs, see `just stub`
 src/django_div/django.py     the Django integration
 tests/test_django_div.py     core behavior
 tests/test_tags.py           every tag, parametrized
@@ -87,7 +88,7 @@ attribute and input type lists in `tests/test_attributes.py`.
 committed rather than fetched during a test run, so the suite stays offline
 and deterministic, and so a status change arrives as a diff someone reads:
 BCD itself is 1.3 MB of per-browser version tables that churn with every
-Chrome release, and the snapshot is the ~20 KB anyone would actually look at.
+Chrome release, and the snapshot is the ~40 KB anyone would actually look at.
 A refresh that moves something fails the suite until the library catches up.
 
 Adding an element means adding it to `_TAGS`. If it belongs to a category,
