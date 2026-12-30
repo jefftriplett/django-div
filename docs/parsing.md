@@ -216,6 +216,23 @@ parse("<?php echo 1 ?>")
 # [Comment(content='?php echo 1 ?')]
 ```
 
+## Inline SVG
+
+SVG names are case-sensitive, but lxml and the standard library parser fold
+every name to lowercase, and a browser ignores `viewbox` or `lineargradient`.
+Inside an `<svg>`, parsing puts back the case SVG defines, so all three
+backends return the same tree:
+
+```python
+from_html('<svg viewBox="0 0 1 1"><linearGradient></linearGradient></svg>')
+# <svg viewBox="0 0 1 1"><linearGradient></linearGradient></svg>
+```
+
+The names come from the two fixed tables in the HTML standard's tree
+construction rules, one for attributes and one for elements. Names outside
+them, HTML outside the `<svg>`, and HTML inside `<foreignObject>`, `<desc>`,
+or `<title>` are left as the parser reports them.
+
 ## Limits
 
 Parsing is a tree conversion, not a browser. A few things to expect:
@@ -232,16 +249,8 @@ Parsing is a tree conversion, not a browser. A few things to expect:
 - Malformed markup is repaired according to whichever backend is in use, so
   round-tripping broken HTML gives you the repaired version.
 - Attribute names come back lowercased, because that is what an HTML parser
-  does. This matters for inline SVG and MathML only, where names are
-  case-sensitive:
-
-```python
-from_html('<svg viewBox="0 0 24 24"></svg>').attrs
-# {'viewbox': '0 0 24 24'}   a browser ignores this spelling
-```
-
-  Building SVG keeps the case. Reading it back does not, so repair the names
-  yourself if you must round-trip inline SVG.
+  does, except inside inline SVG, which is restored (see above). MathML is
+  not: lxml and html.parser still return `definitionurl` for `definitionURL`.
 
 
 ## Class tokens and readable text

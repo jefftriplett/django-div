@@ -41,6 +41,10 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 
 ### Fixed
 
+- `parse()` keeps the case of SVG element and attribute names inside an `<svg>`
+  (`viewBox`, `linearGradient`) on every parser, as html5lib already did. HTML
+  outside the `<svg>` and inside `<foreignObject>` is untouched.
+  ([#46](https://github.com/jefftriplett/django-div/issues/46))
 - A `<script>` holding `<!--` and then `<script`, with no `-->` after them,
   raises on render. A browser ignores the closing tag of such a script and
   reads the rest of the page as code.

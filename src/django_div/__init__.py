@@ -194,6 +194,121 @@ WRAPPER_RE = re.compile(r"<(html|head|body)\b", re.IGNORECASE)
 #: restoring validator leaves that one pass alone: see HtmlItem.
 _BUILDING: ContextVar[bool] = ContextVar("django_div_building", default=False)
 
+#: What an HTML parser folds to lowercase inside an <svg>, keyed by the folded
+#: spelling: the standard's "adjust SVG attributes" table. html5lib applies it;
+#: lxml and html.parser do not, so parse() applies it to all three.
+_SVG_ATTRIBUTES = {
+    name.lower(): name
+    for name in (
+        "attributeName",
+        "attributeType",
+        "baseFrequency",
+        "baseProfile",
+        "calcMode",
+        "clipPathUnits",
+        "diffuseConstant",
+        "edgeMode",
+        "filterUnits",
+        "glyphRef",
+        "gradientTransform",
+        "gradientUnits",
+        "kernelMatrix",
+        "kernelUnitLength",
+        "keyPoints",
+        "keySplines",
+        "keyTimes",
+        "lengthAdjust",
+        "limitingConeAngle",
+        "markerHeight",
+        "markerUnits",
+        "markerWidth",
+        "maskContentUnits",
+        "maskUnits",
+        "numOctaves",
+        "pathLength",
+        "patternContentUnits",
+        "patternTransform",
+        "patternUnits",
+        "pointsAtX",
+        "pointsAtY",
+        "pointsAtZ",
+        "preserveAlpha",
+        "preserveAspectRatio",
+        "primitiveUnits",
+        "refX",
+        "refY",
+        "repeatCount",
+        "repeatDur",
+        "requiredExtensions",
+        "requiredFeatures",
+        "specularConstant",
+        "specularExponent",
+        "spreadMethod",
+        "startOffset",
+        "stdDeviation",
+        "stitchTiles",
+        "surfaceScale",
+        "systemLanguage",
+        "tableValues",
+        "targetX",
+        "targetY",
+        "textLength",
+        "viewBox",
+        "viewTarget",
+        "xChannelSelector",
+        "yChannelSelector",
+        "zoomAndPan",
+    )
+}
+
+#: The standard's table of SVG element names that are not all lowercase, keyed
+#: the same way. A folded name is an unknown element, which a browser drops.
+_SVG_ELEMENTS = {
+    name.lower(): name
+    for name in (
+        "altGlyph",
+        "altGlyphDef",
+        "altGlyphItem",
+        "animateColor",
+        "animateMotion",
+        "animateTransform",
+        "clipPath",
+        "feBlend",
+        "feColorMatrix",
+        "feComponentTransfer",
+        "feComposite",
+        "feConvolveMatrix",
+        "feDiffuseLighting",
+        "feDisplacementMap",
+        "feDistantLight",
+        "feDropShadow",
+        "feFlood",
+        "feFuncA",
+        "feFuncB",
+        "feFuncG",
+        "feFuncR",
+        "feGaussianBlur",
+        "feImage",
+        "feMerge",
+        "feMergeNode",
+        "feMorphology",
+        "feOffset",
+        "fePointLight",
+        "feSpecularLighting",
+        "feSpotLight",
+        "feTile",
+        "feTurbulence",
+        "foreignObject",
+        "glyphRef",
+        "linearGradient",
+        "radialGradient",
+        "textPath",
+    )
+}
+
+#: SVG elements whose children are HTML again, so the tables stop applying.
+_SVG_HTML_POINTS = frozenset({"desc", "foreignObject", "title"})
+
 #: A script start tag as the tokenizer sees one inside a script's comment.
 SCRIPT_START_RE = re.compile(r"<script[ \t\n\f\r/>]", re.IGNORECASE)
 
@@ -672,6 +787,31 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
                 unwrapped.append(item)
         return unwrapped
 
+    def restore_svg_case(roots: list[HtmlItem]) -> None:
+        """Put back the case SVG gives its element and attribute names.
+
+        lxml and html.parser fold every name to lowercase, and a browser
+        ignores the folded spelling of ``viewBox`` or ``linearGradient``.
+        Inside an <svg> the standard's two tables say what each name was, as
+        html5lib already applies them. An HTML integration point holds HTML
+        again, so what is inside one is left as the parser reported it.
+        """
+        stack = [(item, False) for item in roots]
+        while stack:
+            item, in_svg = stack.pop()
+            if not isinstance(item, Tag):
+                continue
+            is_svg = in_svg or item.tag == "svg"
+            if is_svg:
+                item.tag = _SVG_ELEMENTS.get(item.tag, item.tag)
+                item.attrs = {
+                    _SVG_ATTRIBUTES.get(key, key): value
+                    for key, value in item.attrs.items()
+                }
+            # Children stay in SVG content unless this element hands it back.
+            inside = item.tag == "svg" or (is_svg and item.tag not in _SVG_HTML_POINTS)
+            stack.extend((child, inside) for child in item.children)
+
     soup = BeautifulSoup(html, parser or best_parser())
     follows_standard = soup.builder.NAME == "html5lib"
     roots = convert_children(soup.contents, root=True)
@@ -699,6 +839,7 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
             for child in item.children:
                 if isinstance(child, Text):
                     child.content = foreign_text(child.content)
+    restore_svg_case(roots)
     return unwrap_implicit(roots)
 
 

@@ -227,10 +227,10 @@ def test_inline_svg_keeps_the_attribute_case():
     )
 
 
-def test_parsing_svg_lowercases_the_attribute_case():
-    """The documented limit: an HTML parser folds viewBox to viewbox."""
+def test_parsing_svg_keeps_the_attribute_case():
+    """Parsing puts back the case an HTML parser folds: viewBox, not viewbox."""
     assert from_html('<svg viewBox="0 0 24 24"></svg>').attrs == {
-        "viewbox": "0 0 24 24"
+        "viewBox": "0 0 24 24"
     }
 
 

@@ -395,13 +395,9 @@ Shapes render as a full open and close pair, never self-closed, because only
 HTML void elements self-close. A browser accepts `<path></path>` in inline
 SVG.
 
-!!! warning "Parsing SVG loses the attribute case"
-
-    Building SVG keeps `viewBox`. Reading it back does not: an HTML parser
-    folds every attribute name to lowercase, so `from_html` returns
-    `viewbox`, which a browser ignores. The same applies to
-    `preserveAspectRatio`, `gradientUnits`, and the other camelCase names.
-    Treat SVG as write-only, or repair the names yourself after a parse.
+Parsing keeps the case too: `from_html` puts back `viewBox`, `linearGradient`,
+and the other camelCase names that lxml and the standard library parser fold to
+lowercase. See [Inline SVG](parsing.md#inline-svg).
 
 ### XML, not just HTML
 
