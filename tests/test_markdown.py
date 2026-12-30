@@ -621,3 +621,46 @@ def test_heading_keeps_trailing_hashes():
 
 def test_a_backslash_ending_a_line_in_a_cell_is_not_a_break():
     assert to_markdown(Table(Tr(Td("a\\\nb")))).endswith("| a\\\\ b |")
+
+
+# --- whitespace, breaks, and content in unusual places -----------------------
+
+
+@pytest.mark.parametrize(
+    "html,expected",
+    [
+        ("<p><b>bold </b>text</p>", "**bold** text"),
+        ("<p>a<i> b</i></p>", "a *b*"),
+        ("<p>a<b></b>b<b> </b>c</p>", "ab c"),
+        ("<p><b>a<br></b>b</p>", "**a**\\\nb"),
+        ("<h1>a<br>b</h1>", "# a b"),
+        ("<h2>a\n  b</h2>", "## a b"),
+        ("<pre>a<br>b</pre>", "```\na\nb\n```"),
+        ("<pre>a <code>b</code> c</pre>", "```\na b c\n```"),
+        ("<p><code>a\n\nb<br>c</code></p>", "`a b c`"),
+        ("<menu><li>a</li><li>b</li></menu>", "- a\n- b"),
+        ("<ul><li>a</li><ul><li>b</li></ul></ul>", "- a\n    - b"),
+        ("<ul><li>a</li><p>b</p>c</ul>", "- a\n- b\n- c"),
+        ("<dl><div><dt>a</dt><dd>b</dd></div></dl>", "a\n:   b"),
+        ("<div><div>a</div>b<section>c</section></div>", "a\n\nb\n\nc"),
+    ],
+)
+def test_nothing_is_lost_or_misread(html, expected):
+    assert to_markdown(Div(parse(html))) == expected
+
+
+@pytest.mark.parametrize("tag", ["div", "span", "b", "blockquote", "a", "q", "table"])
+def test_deep_nesting_does_not_overflow(tag):
+    tree = Tag(tag, "bottom")
+    for _ in range(5000):
+        tree = Tag(tag, tree)
+    assert "bottom" in to_markdown(tree) or tag == "table"
+
+
+def test_deep_lists_do_not_overflow_or_change_the_tree():
+    tree = Ul(Li("bottom"))
+    for _ in range(3000):
+        tree = Ul(Li("x", tree))
+    before = str(tree)
+    assert "bottom" in to_markdown(tree)
+    assert str(tree) == before

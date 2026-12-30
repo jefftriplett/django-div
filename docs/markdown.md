@@ -75,6 +75,9 @@ escaped only where they would otherwise end early: a destination with a
 space or an unbalanced parenthesis is written as `<...>`, and a `]` in the
 text or a `"` in the title gets a backslash.
 
+Headings are one line, so a `<br>` in one becomes a space. Elements nested
+more than 60 deep, not counting containers like `div`, come out as plain text.
+
 The tables driving this (`INLINE_WRAPPERS`, `CONTAINER_TAGS`,
 `TRANSPARENT_TAGS`, `DROP_TAGS`, `HEADING_TAGS`) are module constants, so
 teaching the renderer a new element is one dict or set entry.
@@ -86,7 +89,7 @@ equivalent. Everything absent from all of them falls back to its HTML.
 
 | Constant | Effect | Elements |
 | --- | --- | --- |
-| `CONTAINER_TAGS` | rendered as blocks, the element disappears | `article`, `aside`, `body`, `details`, `dialog`, `div`, `fieldset`, `figure`, `footer`, `form`, `header`, `hgroup`, `html`, `main`, `menu`, `nav`, `search`, `section` |
+| `CONTAINER_TAGS` | rendered as blocks, the element disappears | `article`, `aside`, `body`, `details`, `dialog`, `div`, `fieldset`, `figure`, `footer`, `form`, `header`, `hgroup`, `html`, `main`, `nav`, `search`, `section` |
 | `TRANSPARENT_TAGS` | children flow through inline, no HTML fallback | `abbr`, `bdi`, `bdo`, `cite`, `data`, `dfn`, `kbd`, `label`, `mark`, `output`, `q`, `rp`, `rt`, `ruby`, `samp`, `slot`, `small`, `span`, `sub`, `sup`, `time`, `u`, `var` |
 | `DROP_TAGS` | removed with their content | `head`, `link`, `meta`, `script`, `style`, `template`, `title` |
 

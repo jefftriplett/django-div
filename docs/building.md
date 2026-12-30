@@ -263,7 +263,8 @@ Br("text")
 ### Raw text elements
 
 `script` and `style` hold code, not text, so their content is **not**
-escaped. Escaping it would change what the code means: `if (a < b)` is not
+escaped. Neither is that of `iframe`, `noembed`, `noframes`, and `xmp`, where a
+browser shows `&lt;` as it is written. Escaping it would change what the code means: `if (a < b)` is not
 `if (a &lt; b)`.
 
 ```python
@@ -290,6 +291,15 @@ str(Script("var a = '<!--<script>'"))     # ValueError
 str(Script(r"var a = '<\!--<script>'"))   # renders
 ```
 
+Inside an `<svg>` or `<math>`, a browser reads these elements as ordinary
+markup. Their content is escaped there, and it means the same code:
+
+```python
+Svg = tag_class("svg")
+Svg(Style("a > b { fill: red }"))
+# <svg><style>a &gt; b { fill: red }</style></svg>
+```
+
 !!! warning "Interpolating into a script"
 
     Never build a `Script` from untrusted input. The closing-tag check stops
@@ -301,7 +311,8 @@ str(Script(r"var a = '<\!--<script>'"))   # renders
 
 `pre` and `textarea` have significant whitespace. This only affects parsing (see
 [Parsing HTML](parsing.md)), since building preserves exactly what you
-pass.
+pass. A browser skips one newline right after the start tag, so content that
+begins with one is rendered with another in front of it.
 
 ## Elements not in the list
 

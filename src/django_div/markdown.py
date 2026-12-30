@@ -67,6 +67,7 @@ _BLOCK_TAGS = frozenset(
         "hr",
         "legend",
         "li",
+        "menu",
         "ol",
         "p",
         "pre",
@@ -81,6 +82,16 @@ _BLOCK_TAGS = frozenset(
         "ul",
     ]
 )
+
+_LIST_TAGS = frozenset({"menu", "ol", "ul"})
+
+#: How many elements deep Markdown is written. Each level takes some of the
+#: Python stack, and nothing legible is nested this far. Containers and
+#: transparent elements do not count, since they add nothing to the output.
+_MAX_DEPTH = 60
+
+#: Blank edges, hard breaks included, around the middle of an inline run.
+_EDGES_RE = re.compile(r"((?:\\\n|\s)*)(.*?)((?:(?<!\\)\\\n|\s)*)", re.DOTALL)
 
 #: A backslash, or a character that would end the construct it is inside.
 _TITLE_ESCAPE_RE = re.compile(r'([\\"])')
@@ -136,7 +147,6 @@ CONTAINER_TAGS = frozenset(
         "hgroup",
         "html",
         "main",
-        "menu",
         "nav",
         "search",
         "section",
@@ -224,8 +234,55 @@ def to_markdown(item: HtmlItem | list[HtmlItem]) -> str:
     Lossy by design: attributes without a Markdown home are dropped, and
     unrepresentable elements fall back to their HTML form.
     """
-    items = item if isinstance(item, list) else [item]
+    items = _limit_depth(item if isinstance(item, list) else [item])
+    return _render(items)
+
+
+def _render(items: list[HtmlItem]) -> str:
     return "\n\n".join(text for _, text in _blocks(items))
+
+
+def _limit_depth(items: list[HtmlItem]) -> list[HtmlItem]:
+    """The same items, with whatever is nested past _MAX_DEPTH as plain text.
+
+    Untrusted HTML can nest without limit, and rendering a list in a quote in
+    a list recurses. Returned as they are when nothing is that deep.
+    """
+
+    def depth_inside(item: HtmlItem, depth: int) -> int:
+        counts = isinstance(item, Tag) and not (
+            item.tag in CONTAINER_TAGS or item.tag in TRANSPARENT_TAGS
+        )
+        return depth + counts
+
+    todo = [(item, 0) for item in items]
+    while todo:
+        item, depth = todo.pop()
+        if isinstance(item, (Tag, Fragment)):
+            inside = depth_inside(item, depth)
+            if inside > _MAX_DEPTH:
+                break
+            todo.extend((child, inside) for child in item.children)
+    else:
+        return items
+
+    copied: list[HtmlItem] = []
+    levels = [(items, copied, 0)]
+    while levels:
+        source, target, depth = levels.pop()
+        for item in source:
+            if not isinstance(item, (Tag, Fragment)):
+                target.append(item)
+                continue
+            inside = depth_inside(item, depth)
+            if inside > _MAX_DEPTH:
+                target.append(Text(type="text", content=item.get_text(" ")))
+                continue
+            clone = item.model_copy()
+            clone.children = []
+            target.append(clone)
+            levels.append((item.children, clone.children, inside))
+    return copied
 
 
 def _blocks(items: list[HtmlItem]) -> list[tuple[str, str]]:
@@ -251,7 +308,23 @@ def _blocks(items: list[HtmlItem]) -> list[tuple[str, str]]:
             blocks.append(("block", text))
         run.clear()
 
-    for node in _unwrap_fragments(items):
+    # Containers and fragments are opened in place, so however deep a page
+    # nests its divs, the stack this runs on does not grow. None marks where
+    # a container ended, which ends a paragraph.
+    stack: list[HtmlItem | None] = list(reversed(items))
+    while stack:
+        node = stack.pop()
+        if node is None:
+            flush()
+            continue
+        if isinstance(node, Fragment):
+            stack.extend(reversed(node.children))
+            continue
+        if isinstance(node, Tag) and node.tag in CONTAINER_TAGS:
+            flush()
+            stack.append(None)
+            stack.extend(reversed(node.children))
+            continue
         if _is_inline(node):
             run.append(node)
             continue
@@ -259,7 +332,7 @@ def _blocks(items: list[HtmlItem]) -> list[tuple[str, str]]:
         text = _block(node)
         if text:
             tag = node.tag if isinstance(node, Tag) else ""
-            kind = "list" if tag in ("ul", "ol") else "fence" if tag == "pre" else ""
+            kind = "list" if tag in _LIST_TAGS else "fence" if tag == "pre" else ""
             blocks.append((kind or "block", text))
     flush()
     return blocks
@@ -280,8 +353,6 @@ def _is_inline(item: HtmlItem) -> bool:
 
 def _block(item: HtmlItem) -> str:
     """Render one block-level item; "" means it contributes nothing."""
-    if isinstance(item, Fragment):
-        return to_markdown(item.children)
     if isinstance(item, Doctype):
         return ""  # a doctype has no meaning in a Markdown document
     if isinstance(item, Text):
@@ -296,11 +367,10 @@ def _block(item: HtmlItem) -> str:
     tag = item.tag
     if tag in DROP_TAGS:
         return ""
-    if tag in CONTAINER_TAGS:
-        return to_markdown(item.children)
     if tag in HEADING_TAGS:
         # Trailing hashes would be read as the heading's closing sequence.
-        text = re.sub(r"(?<!\S)(#+\s*)$", r"\\\1", _inline_children(item))
+        text = " ".join(_replace_breaks(_inline_children(item), " ").split())
+        text = re.sub(r"(?<!\S)(#+)$", r"\\\1", text)
         return f"{HEADING_TAGS[tag]} {text}"
     if tag in ("p", "figcaption", "legend", "caption", "summary", "dt"):
         return _inline_children(item, line_start=True)
@@ -313,9 +383,9 @@ def _block(item: HtmlItem) -> str:
     if tag == "pre":
         return _fence(item)
     if tag == "blockquote":
-        inner = to_markdown(item.children)
+        inner = _render(item.children)
         return "\n".join(f"> {line}".rstrip() for line in inner.split("\n"))
-    if tag in ("ul", "ol"):
+    if tag in _LIST_TAGS:
         return _list(item)
     if tag == "table":
         return _table(item)
@@ -333,7 +403,15 @@ def _definition_list(tag: Tag) -> str:
     groups it is a blank line.
     """
     groups: list[list[str]] = []
-    for child in _unwrap_fragments(tag.children):
+    # HTML lets a <div> wrap each group.
+    stack = list(reversed(tag.children))
+    while stack:
+        child = stack.pop()
+        if isinstance(child, Fragment) or (
+            isinstance(child, Tag) and child.tag == "div"
+        ):
+            stack.extend(reversed(child.children))
+            continue
         if not isinstance(child, Tag):
             continue
         if child.tag == "dt":
@@ -349,10 +427,13 @@ def _fence(pre: Tag) -> str:
     """A <pre> as a fenced code block, language taken from class=language-*."""
     language = ""
     source: Tag = pre
-    child = next(
-        (c for c in _unwrap_fragments(pre.children) if isinstance(c, Tag)), None
-    )
-    if child is not None and child.tag == "code":
+    content = [
+        c
+        for c in _unwrap_fragments(pre.children)
+        if not (isinstance(c, Text) and not c.content.strip())
+    ]
+    child = next((c for c in content if isinstance(c, Tag)), None)
+    if child is not None and child.tag == "code" and len(content) == 1:
         source = child
     for candidate in (source, pre, child):
         if candidate is None:
@@ -364,11 +445,28 @@ def _fence(pre: Tag) -> str:
         if language:
             break
     # Parsed <code> blocks carry a trailing newline; the fence adds its own.
-    content = source.text.strip("\n")
+    code = _code_text(source).strip("\n")
     fence = "```"
-    while fence in content:
+    while fence in code:
         fence += "`"
-    return f"{fence}{language}\n{content}\n{fence}"
+    return f"{fence}{language}\n{code}\n{fence}"
+
+
+def _code_text(item: Tag) -> str:
+    """The text of some code, where a <br> is a line break like any other."""
+    return "".join(
+        node.content if isinstance(node, Text) else "\n"
+        for node in item.walk()
+        if isinstance(node, Text) or (isinstance(node, Tag) and node.tag == "br")
+    )
+
+
+def _replace_breaks(text: str, new: str) -> str:
+    """Swap the hard breaks in some rendered Markdown for something else.
+
+    An odd backslash ends a line; a pair of them is one the text had.
+    """
+    return re.sub(r"(?<!\\)((?:\\\\)*)\\\n", lambda m: m[1] + new, text)
 
 
 def _escape_text(text: str, *, line_start: bool = False) -> str:
@@ -410,7 +508,14 @@ def _inline(item: HtmlItem, *, line_start: bool = False) -> str:
         before, after = INLINE_WRAPPERS[tag]
         # A wrapper that writes nothing leaves its text at the line's start.
         inner = _inline_children(item, line_start=line_start and not before)
-        return f"{before}{inner}{after}"
+        if not before:
+            return f"{inner}{after}"
+        # A marker beside a space marks nothing, so what is blank at either
+        # end goes outside, and an element with nothing else gets no marker.
+        match = _EDGES_RE.fullmatch(inner)
+        assert match is not None  # every part of the pattern can be empty
+        start, middle, end = match.groups()
+        return f"{start}{before}{middle}{after}{end}" if middle else inner
     if tag == "a":
         text = _link_text(_inline_children(item))
         target = _link_target(item.attrs.get("href"), item.attrs.get("title"))
@@ -422,7 +527,8 @@ def _inline(item: HtmlItem, *, line_start: bool = False) -> str:
     if tag == "br":
         return "\\\n"
     if tag == "code":
-        content = item.text
+        # A code span cannot hold a blank line, and shows any other as a space.
+        content = re.sub(r"[ \t]*\n\s*", " ", _code_text(item))
         marker = "`"
         while marker in content:
             marker += "`"
@@ -442,7 +548,15 @@ def _inline_children(item: Tag, *, line_start: bool = False) -> str:
 def _inline_nodes(nodes: list[HtmlItem], *, line_start: bool = False) -> str:
     """Render siblings in a row, tracking which of them open a line."""
     parts: list[str] = []
-    for node in nodes:
+    # Opened in place, as in _blocks(), for the same reason.
+    stack = list(reversed(nodes))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Fragment) or (
+            isinstance(node, Tag) and node.tag in TRANSPARENT_TAGS
+        ):
+            stack.extend(reversed(node.children))
+            continue
         part = _inline(node, line_start=line_start)
         parts.append(part)
         if part.strip(" \t"):
@@ -511,12 +625,10 @@ def _list(tag: Tag) -> str:
     ordered = tag.tag == "ol"
     number = _list_start(tag)
     lines = []
-    for child in _unwrap_fragments(tag.children):
-        if not (isinstance(child, Tag) and child.tag == "li"):
-            continue
+    for children in _list_items(tag):
         marker = f"{number}. " if ordered else "- "
         body = ""
-        for index, (kind, text) in enumerate(_blocks(child.children)):
+        for index, (kind, text) in enumerate(_blocks(children)):
             if index == 0:
                 # A fence on the marker's line would sit two columns left of
                 # its own content, which Markdown reads as two spaces of
@@ -531,6 +643,25 @@ def _list(tag: Tag) -> str:
         lines.extend(f"{pad}{line}" if line else "" for line in rest)
         number += 1
     return "\n".join(lines)
+
+
+def _list_items(tag: Tag) -> list[list[HtmlItem]]:
+    """The contents of each item in a list, including the ones not in an <li>.
+
+    A list placed straight inside another belongs to the item before it,
+    which is where a browser shows it. Anything else gets an item of its own.
+    """
+    items: list[list[HtmlItem]] = []
+    for child in _unwrap_fragments(tag.children):
+        if isinstance(child, Tag) and child.tag == "li":
+            items.append(list(child.children))
+        elif isinstance(child, Tag) and child.tag in _LIST_TAGS and items:
+            items[-1].append(child)
+        elif (isinstance(child, Tag) and child.tag not in DROP_TAGS) or (
+            isinstance(child, (Text, Raw)) and child.content.strip()
+        ):
+            items.append([child])
+    return items
 
 
 def _list_start(tag: Tag) -> int:
@@ -624,8 +755,7 @@ def _table_cell(cell: Tag) -> str:
             parts.append(_inline_children(child))
         else:
             parts.append(_inline(child))
-    # An odd backslash ends a line; a pair of them is one the text had.
-    text = re.sub(r"(?<!\\)((?:\\\\)*)\\\n", r"\1<br>", "".join(parts))
+    text = _replace_breaks("".join(parts), "<br>")
     return " ".join(text.split()).replace("|", r"\|")
 
 
