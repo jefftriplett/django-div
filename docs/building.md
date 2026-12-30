@@ -28,7 +28,8 @@ Rendering happens on `str()`, so `print(tag)`, f-strings, and
 ## Attributes
 
 Python spellings are translated to HTML ones: a trailing underscore is
-dropped, and remaining underscores become hyphens.
+dropped, and remaining underscores become hyphens. A lone `_`, which
+hyperscript uses, is left alone.
 
 | Python | HTML |
 | --- | --- |
@@ -102,7 +103,7 @@ Div(class_={"btn": True, "is-active": False})  # class="btn"
 ```
 
 `style` accepts a string or a mapping, with property names normalized the
-same way as attributes:
+same way as attributes. Custom properties (`--brand_color`) are left as written:
 
 ```python
 Div(style={"color": "red", "font_size": "2rem"})
@@ -248,7 +249,8 @@ difference rather than leaving it to you.
 ### Void elements
 
 `br`, `img`, `input`, `hr`, and friends self-close and cannot have children.
-Passing children raises instead of silently dropping them.
+Passing children raises instead of silently dropping them, and so does
+rendering one whose `children` list was changed afterwards.
 
 ```python
 Br()                          # <br />

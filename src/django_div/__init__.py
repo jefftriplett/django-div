@@ -44,6 +44,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializeAsAny,
+    field_serializer,
     field_validator,
 )
 from pydantic_core import core_schema
@@ -266,6 +267,16 @@ def marker() -> Callable[[str], str]:
 
 
 @cache
+def lazy_type() -> type | None:
+    """The base of Django's lazy proxies, or None without Django."""
+    try:
+        from django.utils.functional import Promise
+    except ImportError:
+        return None
+    return Promise
+
+
+@cache
 def best_parser() -> str:
     """The best BeautifulSoup backend installed, preferring correctness.
 
@@ -459,7 +470,12 @@ def normalize_attr(name: str) -> str:
     with_attrs(), and the search methods. ``attrs`` itself holds HTML
     spellings and renders them as they are, so a name read out of parsed
     markup, underscores and all, goes back out unchanged.
+
+    A lone ``_`` is itself: hyperscript keeps its code in an attribute of
+    that name.
     """
+    if name == "_":
+        return name
     return name.removesuffix("_").replace("_", "-")
 
 
@@ -528,7 +544,8 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
             # reports what a document already contains, which is nobody's
             # choice of element, so a deprecated tag here must not warn.
             item = cls.model_construct(tag=node.name, attrs=attrs, children=[])
-            pending.append((node, item, verbatim))
+            if node.name not in VOID_ELEMENTS:  # see hoist_from_voids()
+                pending.append((node, item, verbatim))
             return item
         return None
 
@@ -536,6 +553,7 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
         nodes: list[Any], *, verbatim: bool = False, root: bool = False
     ) -> list[HtmlItem]:
         items: list[HtmlItem] = []
+        nodes = hoist_from_voids(nodes)
         for index, node in enumerate(nodes):
             if not verbatim and is_blank_text(node):
                 # Whitespace between two siblings is a word break, so keep one
@@ -552,6 +570,22 @@ def parse(html: str, *, parser: str | None = None) -> list[HtmlItem]:
             if item is not None:
                 items.append(item)
         return items
+
+    def hoist_from_voids(nodes: list[Any]) -> list[Any]:
+        """Put what a parser nested in a void element after it instead.
+
+        lxml does not know that <wbr>, <source>, <track>, and <embed> are
+        void, so it reads ``a<wbr>b`` as a <wbr> containing "b". A void
+        element renders no children, and the text would be lost.
+        """
+        hoisted = []
+        stack = list(reversed(nodes))
+        while stack:
+            node = stack.pop()
+            hoisted.append(node)
+            if isinstance(node, SoupTag) and node.name in VOID_ELEMENTS:
+                stack.extend(reversed(node.contents))
+        return hoisted
 
     def is_blank_text(node: Any) -> bool:
         is_plain_string = isinstance(node, NavigableString) and not isinstance(
@@ -670,15 +704,30 @@ def render_style(value: Any) -> str:
     """Accept a string or a {property: value} mapping for ``style``.
 
     Property names are normalized too, so ``{"font_size": "2rem"}`` becomes
-    ``font-size: 2rem``.
+    ``font-size: 2rem``. Custom properties are not: ``--brand_color`` and
+    ``--brand-color`` are two different ones.
     """
     if not isinstance(value, dict):
         return str(value)
     return "; ".join(
-        f"{normalize_attr(name)}: {item}"
+        f"{name if name.startswith('--') else normalize_attr(name)}: {item}"
         for name, item in value.items()
         if item is not None and item is not False
     )
+
+
+def resolve_lazy(value: Any) -> Any:
+    """Django's lazy strings as the text they stand for, at any depth."""
+    promise = lazy_type()
+    if promise is None:
+        return value
+    if isinstance(value, promise):
+        return str(value)
+    if isinstance(value, dict):
+        return {resolve_lazy(k): resolve_lazy(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [resolve_lazy(item) for item in value]
+    return value
 
 
 def script_swallows_end_tag(content: str) -> bool:
@@ -1021,6 +1070,12 @@ class _Container(HtmlItem):
                 check_tag_name(node.tag)
                 attrs = render_attrs(node.attrs)
                 if node.is_void:
+                    if node.children:
+                        # Construction refuses these; the list is still open
+                        # to anyone, and dropping them would hide it.
+                        raise ValueError(
+                            f"<{node.tag}> is a void element and cannot have children"
+                        )
                     parts.append(f"<{node.tag}{attrs} />")
                 elif node.is_raw_text:
                     parts.append(
@@ -1129,6 +1184,12 @@ class Tag(_Container):
         # Retain values before shallow copies or serialization can consume them.
         _class_value(attrs)
         return attrs
+
+    @field_serializer("attrs", when_used="json")
+    def _resolve_lazy_attrs(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        # A lazy child became Text when the tree was built. A lazy attribute
+        # stays lazy until it is rendered, or written out here.
+        return resolve_lazy(attrs)
 
     @property
     def classes(self) -> list[str]:

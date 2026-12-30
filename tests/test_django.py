@@ -373,3 +373,25 @@ def test_async_component_is_refused():
 
     with pytest.raises(TypeError, match=r"page\(\) is async"):
         render_component(page, context={})
+
+
+def test_lazy_attributes_dump_to_json():
+    from django.utils.translation import override
+
+    from django_div import Tag
+
+    tree = Div(
+        P(title=gettext_lazy("Yes")),
+        title=gettext_lazy("Yes"),
+        class_=[gettext_lazy("Yes"), "b"],
+        style={"content": gettext_lazy("Yes")},
+        data_n=1,
+    )
+    restored = Tag.model_validate_json(tree.model_dump_json())
+    assert str(restored) == str(tree)
+    assert restored.attrs["data-n"] == 1
+    # The tree itself stays lazy, in Python dumps too.
+    assert not isinstance(tree.attrs["title"], str)
+    assert not isinstance(tree.model_dump()["attrs"]["title"], str)
+    with override("de"):
+        assert '"title":"Ja"' in tree.model_dump_json()

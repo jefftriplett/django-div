@@ -36,6 +36,17 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 - A `<script>` holding `<!--` and then `<script`, with no `-->` after them,
   raises on render. A browser ignores the closing tag of such a script and
   reads the rest of the page as code.
+- `parse()` keeps what follows `<wbr>`, `<source>`, `<track>`, and `<embed>`.
+  lxml nests it inside them, and rendering dropped it: `super<wbr>long` lost
+  its second half.
+- `_` can be passed as an attribute name, for hyperscript.
+  ([#51](https://github.com/jefftriplett/django-div/issues/51))
+- `style` mappings leave custom properties such as `--brand_color` as written.
+  ([#52](https://github.com/jefftriplett/django-div/issues/52))
+- Lazy translations in attributes can be dumped to JSON.
+  ([#53](https://github.com/jefftriplett/django-div/issues/53))
+- Rendering a void element that was given children after it was built raises
+  instead of dropping them. ([#54](https://github.com/jefftriplett/django-div/issues/54))
 - A component can name `csrf_token` as a parameter, or read it from its
   context, without a context processor being configured.
 - A component that returns a list or a generator renders its items. It used
