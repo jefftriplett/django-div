@@ -112,3 +112,11 @@ def test_every_page_is_in_the_nav_and_in_llms_txt():
     listed = [page for entries in sections for entry in entries for page in entry]
     assert sorted(nav_pages(project["nav"])) == pages
     assert sorted(listed) == pages
+
+
+def test_dependency_groups_stay_readable_by_bumpver():
+    """Its TOML parser fails on a list holding both strings and tables."""
+    groups = tomllib.loads(read("pyproject.toml"))["dependency-groups"]
+    for name, group in groups.items():
+        assert all(isinstance(entry, str) for entry in group), name
+    assert set(groups["docs"]) <= set(groups["dev"])

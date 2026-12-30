@@ -5,11 +5,7 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 
 ## Unreleased
 
-### Added
-
-- `django_div.svg` has a class for each of the 63 elements in SVG 2:
-  `from django_div.svg import Svg, Path, LinearGradient`.
-  ([#9](https://github.com/jefftriplett/django-div/issues/9))
+## 2026.12.2 - 2026-12-30
 
 ### Security
 
@@ -22,6 +18,12 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
   as `&lt;img onerror=...&gt;` came out as a live tag, which ran if the
   Markdown was rendered with HTML allowed, and `# no` became a heading.
 
+### Added
+
+- `django_div.svg` has a class for each of the 63 elements in SVG 2:
+  `from django_div.svg import Svg, Path, LinearGradient`.
+  ([#9](https://github.com/jefftriplett/django-div/issues/9))
+
 ### Changed
 
 - `contenteditable`, `draggable`, `spellcheck`, and `writingsuggestions`
@@ -32,7 +34,6 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
   ([#60](https://github.com/jefftriplett/django-div/issues/60))
 - An `async` component raises a `TypeError`. It used to render the coroutine's
   `repr()`.
-
 - `DjangoDivTemplates` leaves names ending in `.html`, `.txt`, or `.xml` to
   the other engines. `render(request, "home.html")` used to import a
   top-level module named `home`, and fail if that import did. A component
