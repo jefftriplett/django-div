@@ -973,6 +973,13 @@ def tag_class(tag: str, *, name: str | None = None) -> type[Tag]:
     """
     check_tag_name(tag)
     name = name or tag.replace("-", "_").title().replace("_", "")
+    cls = _element_class(tag, name, __name__)
+    TAG_CLASSES[tag] = cls
+    return cls
+
+
+def _element_class(tag: str, name: str, module: str) -> type[Tag]:
+    """The class tag_class() makes, unregistered: see django_div.svg."""
 
     def __init__(self, *children: Any, **attrs: Any) -> None:
         warn_element(tag)
@@ -980,17 +987,15 @@ def tag_class(tag: str, *, name: str | None = None) -> type[Tag]:
 
     __init__.__pydantic_base_init__ = True  # ty: ignore[missing-attribute] - see Tag.__init__
 
-    cls = type(
+    return type(
         name,
         (Tag,),
         {
             "__init__": __init__,
             "__doc__": f"The HTML <{tag}> element.",
-            "__module__": __name__,
+            "__module__": module,
         },
     )
-    TAG_CLASSES[tag] = cls
-    return cls
 
 
 def warn_element(tag: str) -> None:

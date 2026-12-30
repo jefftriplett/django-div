@@ -10,7 +10,7 @@ import ast
 from pathlib import Path
 
 import django_div
-from scripts.gen_stub import build_stub
+from scripts.gen_stub import build_stub, build_svg_stub
 
 STUB = Path(__file__).parent.parent / "src" / "django_div" / "__init__.pyi"
 
@@ -22,6 +22,7 @@ def stub_tree() -> ast.Module:
 def test_stub_matches_generator():
     """Regenerate with `just stub` when this fails."""
     assert STUB.read_text() == build_stub()
+    assert STUB.with_name("svg.pyi").read_text() == build_svg_stub()
 
 
 def test_stub_declares_every_element_class():

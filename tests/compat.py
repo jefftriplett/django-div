@@ -35,6 +35,13 @@ CURRENT = ELEMENTS - DEPRECATED - EXPERIMENTAL
 #: Elements with no MDN page yet, so a docstring link would 404.
 UNDOCUMENTED = frozenset(t for t, s in _ELEMENTS.items() if not s["mdn_url"])
 
+#: Every SVG element MDN tracks that is still current.
+SVG_ELEMENTS = frozenset(
+    t
+    for t, s in SNAPSHOT["svg_elements"].items()
+    if not s["deprecated"] and not s["experimental"]
+)
+
 GLOBAL_ATTRIBUTES = frozenset(SNAPSHOT["global_attributes"])
 
 #: Every attribute name BCD tracks under an element, so `for`, `async`, and

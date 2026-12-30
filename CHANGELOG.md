@@ -5,6 +5,12 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 
 ## Unreleased
 
+### Added
+
+- `django_div.svg` has a class for each of the 63 elements in SVG 2:
+  `from django_div.svg import Svg, Path, LinearGradient`.
+  ([#9](https://github.com/jefftriplett/django-div/issues/9))
+
 ### Security
 
 - `<style>`, `<script>`, and other raw text elements are escaped inside an

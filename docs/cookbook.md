@@ -350,12 +350,10 @@ data = json.loads(page.find("script", type="application/ld+json").text)
 
 ### SVG icons
 
-SVG elements aren't generated, because SVG's `<text>` would collide with the
-`Text` model. Build the ones you need:
+[`django_div.svg`](svg.md) has a class for every SVG element:
 
 ```python
-Svg = tag_class("svg")
-Use = tag_class("use")
+from django_div.svg import Svg, Use
 
 def icon(name, size=16):
     return Svg(
@@ -375,9 +373,7 @@ passes through untouched, so `viewBox` renders as `viewBox`. Underscores
 still become hyphens, which is what `stroke_width` needs:
 
 ```python
-Svg = tag_class("svg")
-Circle = tag_class("circle")
-Path = tag_class("path")
+from django_div.svg import Circle, Path, Svg
 
 check = Svg(
     Circle(cx="12", cy="12", r="10", fill="none"),

@@ -697,6 +697,323 @@
       "mdn_url": "https://developer.mozilla.org/docs/Web/HTML/Reference/Elements/xmp"
     }
   },
+  "svg_elements": {
+    "a": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/a"
+    },
+    "animate": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/animate"
+    },
+    "animateMotion": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/animateMotion"
+    },
+    "animateTransform": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/animateTransform"
+    },
+    "circle": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/circle"
+    },
+    "clipPath": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/clipPath"
+    },
+    "defs": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/defs"
+    },
+    "desc": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/desc"
+    },
+    "ellipse": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/ellipse"
+    },
+    "feBlend": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feBlend"
+    },
+    "feColorMatrix": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feColorMatrix"
+    },
+    "feComponentTransfer": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feComponentTransfer"
+    },
+    "feComposite": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feComposite"
+    },
+    "feConvolveMatrix": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feConvolveMatrix"
+    },
+    "feDiffuseLighting": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feDiffuseLighting"
+    },
+    "feDisplacementMap": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feDisplacementMap"
+    },
+    "feDistantLight": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feDistantLight"
+    },
+    "feDropShadow": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feDropShadow"
+    },
+    "feFlood": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feFlood"
+    },
+    "feFuncA": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feFuncA"
+    },
+    "feFuncB": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feFuncB"
+    },
+    "feFuncG": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feFuncG"
+    },
+    "feFuncR": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feFuncR"
+    },
+    "feGaussianBlur": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feGaussianBlur"
+    },
+    "feImage": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feImage"
+    },
+    "feMerge": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feMerge"
+    },
+    "feMergeNode": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feMergeNode"
+    },
+    "feMorphology": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feMorphology"
+    },
+    "feOffset": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feOffset"
+    },
+    "fePointLight": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/fePointLight"
+    },
+    "feSpecularLighting": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feSpecularLighting"
+    },
+    "feSpotLight": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feSpotLight"
+    },
+    "feTile": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feTile"
+    },
+    "feTurbulence": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/feTurbulence"
+    },
+    "filter": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/filter"
+    },
+    "foreignObject": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/foreignObject"
+    },
+    "g": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/g"
+    },
+    "image": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/image"
+    },
+    "line": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/line"
+    },
+    "linearGradient": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/linearGradient"
+    },
+    "marker": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/marker"
+    },
+    "mask": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/mask"
+    },
+    "metadata": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/metadata"
+    },
+    "mpath": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/mpath"
+    },
+    "path": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/path"
+    },
+    "pattern": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/pattern"
+    },
+    "polygon": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/polygon"
+    },
+    "polyline": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/polyline"
+    },
+    "radialGradient": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/radialGradient"
+    },
+    "rect": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/rect"
+    },
+    "script": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/script"
+    },
+    "set": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/set"
+    },
+    "stop": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/stop"
+    },
+    "style": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/style"
+    },
+    "svg": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/svg"
+    },
+    "switch": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/switch"
+    },
+    "symbol": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/symbol"
+    },
+    "text": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/text"
+    },
+    "textPath": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/textPath"
+    },
+    "title": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/title"
+    },
+    "tspan": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/tspan"
+    },
+    "use": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/use"
+    },
+    "view": {
+      "deprecated": false,
+      "experimental": false,
+      "mdn_url": "https://developer.mozilla.org/docs/Web/SVG/Reference/Element/view"
+    }
+  },
   "global_attributes": [
     "accesskey",
     "anchor",

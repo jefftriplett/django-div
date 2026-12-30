@@ -113,6 +113,9 @@ def build_snapshot(release: dict[str, Any], data: dict[str, Any]) -> dict[str, A
         "elements": {
             name: standing(entry) for name, entry in sorted(html["elements"].items())
         },
+        "svg_elements": {
+            name: standing(entry) for name, entry in sorted(svg["elements"].items())
+        },
         "global_attributes": sorted(
             name for name in html["global_attributes"] if name != NOT_AN_ATTRIBUTE
         ),
@@ -151,6 +154,7 @@ def main() -> None:
         f"{len(elements)} elements, "
         f"{sum(e['deprecated'] for e in elements.values())} deprecated, "
         f"{sum(e['experimental'] for e in elements.values())} experimental, "
+        f"{len(snapshot['svg_elements'])} SVG elements, "
         f"{len(snapshot['global_attributes'])} global attributes, "
         f"{len(snapshot['element_attributes'])} element attributes, "
         f"{len(snapshot['svg_attributes'])} SVG attributes, "

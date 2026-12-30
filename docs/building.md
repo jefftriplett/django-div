@@ -295,7 +295,8 @@ Inside an `<svg>` or `<math>`, a browser reads these elements as ordinary
 markup. Their content is escaped there, and it means the same code:
 
 ```python
-Svg = tag_class("svg")
+from django_div.svg import Svg
+
 Svg(Style("a > b { fill: red }"))
 # <svg><style>a &gt; b { fill: red }</style></svg>
 ```
