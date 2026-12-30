@@ -70,7 +70,7 @@ checks them against every attribute name MDN tracks, for HTML and SVG both.
 
 ### Boolean attributes
 
-For attributes other than `aria-*`, `True` renders the attribute bare.
+For most attributes, `True` renders the attribute bare.
 `False` and `None` drop it entirely, which
 means you can pass a flag straight through.
 
@@ -86,6 +86,10 @@ ARIA attributes use explicit string values: `aria_expanded=False` renders
 `aria-expanded="false"`, and `aria_pressed=True` renders
 `aria-pressed="true"`. `None` still omits the attribute. This applies to
 both Python spellings and literal `aria-*` keys.
+
+`contenteditable`, `draggable`, `spellcheck`, and `writingsuggestions` do the
+same, because HTML gives them the values `true` and `false` rather than making
+them boolean attributes: `spellcheck=False` renders `spellcheck="false"`.
 
 ### `class` and `style` take structures
 
@@ -132,7 +136,7 @@ Div(
 
 ### Collections flatten
 
-Lists, tuples, sets, ranges, and any iterator are flattened, so
+Lists, tuples, sets, ranges, dict views, and any iterator are flattened, so
 comprehensions and generators splat in without unpacking.
 
 ```python

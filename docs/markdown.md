@@ -162,10 +162,23 @@ to_markdown(P(Code("uses ` tick")))   # '`` uses ` tick ``'
 ### Lossy on purpose
 
 Markdown has no home for `class`, `id`, `data-*`, or most other attributes,
-so they are dropped. Text is emitted verbatim, not escaped, so content that
-looks like Markdown syntax will be treated as Markdown by whatever renders
-the output. Treat `to_markdown()` as a conversion, not an encoding:
+so they are dropped. Treat `to_markdown()` as a conversion, not an encoding:
 round-trips preserve structure, not bytes.
+
+### Text stays text
+
+Text that Markdown would read as markup is escaped, so it reads back as the
+text it was. Characters that mean nothing where they stand are left alone:
+
+```python
+to_markdown(P("<img src=x>"))      # '\\<img src=x>'
+to_markdown(P("# not a heading"))  # '\\# not a heading'
+to_markdown(P("2 * 3 < snake_case"))  # '2 * 3 < snake_case'
+```
+
+`Raw` content and elements with no Markdown form come out as HTML, and link
+destinations are not checked, so the output is only as safe as the tree. To
+render Markdown from untrusted HTML, sanitize the HTML first.
 
 ## Reading Markdown
 

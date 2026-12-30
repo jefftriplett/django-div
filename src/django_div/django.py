@@ -31,11 +31,12 @@ from typing import Any
 from django.http import HttpResponse
 from django.template import TemplateDoesNotExist
 from django.template.backends.base import BaseEngine
+from django.template.backends.utils import csrf_token_lazy
 from django.utils.html import conditional_escape
 from django.utils.module_loading import import_string
 from django.utils.safestring import mark_safe
 
-from django_div import HtmlItem, Raw
+from django_div import Fragment, HtmlItem, Raw, is_collection
 
 #: Endings that mean a file. "home.html" is also a dotted path, to ``html``
 #: in a module ``home``, and reading it as one would import a stranger.
@@ -129,8 +130,9 @@ def render_component(component: Component, *, context: dict[str, Any]) -> str:
     names its parameters receives only those, so Django's context
     processors can add ``user``, ``perms``, and friends without breaking
     every component signature. Plain returns are escaped; HtmlItem results
-    and objects implementing __html__ retain their trusted markup; and None
-    renders as nothing, the way a None child does.
+    and objects implementing __html__ retain their trusted markup; a list or
+    generator renders as siblings; and None renders as nothing, the way a
+    None child does.
     """
     # Cache ordinary functions only: callable instances can be unhashable or
     # expose a signature that changes with their state.
@@ -148,6 +150,17 @@ def render_component(component: Component, *, context: dict[str, Any]) -> str:
     result = component(**accepted)
     if result is None:
         return ""
+    if inspect.isawaitable(result) or inspect.isasyncgen(result):
+        if inspect.iscoroutine(result):
+            result.close()  # or Python warns that it was never awaited
+        label = getattr(component, "__qualname__", None) or repr(component)
+        raise TypeError(
+            f"component {label}() is async, and templates render synchronously; "
+            f"await what it needs in the view and pass that in the context"
+        )
+    if is_collection(result):
+        # Siblings with no wrapper, by the rules children follow.
+        result = Fragment(result)
     return (
         result.render() if isinstance(result, HtmlItem) else conditional_escape(result)
     )
@@ -165,6 +178,8 @@ class Template:
         merged = {}
         if request is not None:
             merged["request"] = request
+            # Django's own backends supply this one whatever the settings say.
+            merged["csrf_token"] = csrf_token_lazy(request)
             for processor in self.backend.context_processors:
                 merged.update(processor(request))
         merged.update(context or {})

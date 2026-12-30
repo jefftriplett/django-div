@@ -8,9 +8,10 @@
     Body text.
 
 Markdown is a lossy target: attributes like ``class`` and ``id`` have no
-representation and are dropped, and text is emitted verbatim rather than
-escaped. Elements with no Markdown equivalent fall back to their HTML, which
-Markdown allows inline.
+representation and are dropped. Text is escaped where Markdown would read it
+as markup, so ``&lt;img&gt;`` on a page is still text and not a tag. Elements
+with no Markdown equivalent fall back to their HTML, which Markdown allows
+inline.
 
 ``from_markdown()`` deliberately does not parse Markdown itself: it renders
 via markdown-it-py and reads the HTML back with parse(), so its output is the
@@ -83,7 +84,39 @@ _BLOCK_TAGS = frozenset(
 
 #: A backslash, or a character that would end the construct it is inside.
 _TITLE_ESCAPE_RE = re.compile(r'([\\"])')
-_BRACKET_ESCAPE_RE = re.compile(r"(?<!\\)([\[\]])")
+_BRACKET_ESCAPE_RE = re.compile(r"(\\.)|([\[\]])")
+
+#: Characters in text that Markdown would read as markup where they stand.
+#: Narrow on purpose, so prose keeps its "2 * 3", "a < b", and snake_case.
+_TEXT_ESCAPE_RE = re.compile(
+    r"""
+    \\(?=[!-/:-@\[-`{-~]|\s*(?:\n|$))    # a backslash that would escape something
+    | `
+    | (?<!\s)\*|\*(?!\s)                # emphasis, unless spaced on both sides
+    | (?<![^\W_])_|_(?![^\W_])          # the same, unless inside a word
+    | ~(?=~)|(?<=~)~
+    | \](?=[(\[:])                      # the end of a link's text
+    | <(?=[A-Za-z/!?]|$)                # a tag or an autolink; $ as more may follow
+    | &(?=\#?\w+;)
+    """,
+    re.VERBOSE,
+)
+
+#: What starts a block when it starts a line. The marker is what gets the
+#: backslash: before the character, or between a number and its delimiter.
+_LINE_START_RE = re.compile(
+    r"""
+    ([^\S\n]*)(\d{0,9})
+    (?=
+        (?<!\d)\#{1,6}(?:\s|$)
+        | (?<!\d)[-+](?:\s|$)
+        | (?<!\d)>
+        | (?<!\d)[-:|=][-:|=\ \t]*(?:\n|$)   # a rule, a heading's underline, a table
+        | (?<=\d)[.)](?:\s|$)
+    )
+    """,
+    re.VERBOSE,
+)
 
 #: Block-level elements with no Markdown equivalent: their children are
 #: rendered as blocks and the element itself disappears.
@@ -213,7 +246,7 @@ def _blocks(items: list[HtmlItem]) -> list[tuple[str, str]]:
             run.pop()
         while run and _is_edge_noise(run[0]):
             run.pop(0)
-        text = "".join(_inline(node) for node in run).strip()
+        text = _inline_nodes(run, line_start=True).strip()
         if text:
             blocks.append(("block", text))
         run.clear()
@@ -266,11 +299,13 @@ def _block(item: HtmlItem) -> str:
     if tag in CONTAINER_TAGS:
         return to_markdown(item.children)
     if tag in HEADING_TAGS:
-        return f"{HEADING_TAGS[tag]} {_inline_children(item)}"
+        # Trailing hashes would be read as the heading's closing sequence.
+        text = re.sub(r"(?<!\S)(#+\s*)$", r"\\\1", _inline_children(item))
+        return f"{HEADING_TAGS[tag]} {text}"
     if tag in ("p", "figcaption", "legend", "caption", "summary", "dt"):
-        return _inline_children(item)
+        return _inline_children(item, line_start=True)
     if tag == "dd":
-        return f":   {_inline_children(item)}"
+        return f":   {_inline_children(item, line_start=True)}"
     if tag == "dl":
         return _definition_list(item)
     if tag == "hr":
@@ -302,11 +337,11 @@ def _definition_list(tag: Tag) -> str:
         if not isinstance(child, Tag):
             continue
         if child.tag == "dt":
-            groups.append([_inline_children(child)])
+            groups.append([_inline_children(child, line_start=True)])
         elif child.tag == "dd":
             if not groups:
                 groups.append([])
-            groups[-1].append(f":   {_inline_children(child)}")
+            groups[-1].append(f":   {_inline_children(child, line_start=True)}")
     return "\n\n".join("\n".join(group) for group in groups)
 
 
@@ -336,12 +371,29 @@ def _fence(pre: Tag) -> str:
     return f"{fence}{language}\n{content}\n{fence}"
 
 
-def _inline(item: HtmlItem) -> str:
+def _escape_text(text: str, *, line_start: bool = False) -> str:
+    """Text as Markdown that reads back as the same text.
+
+    ``line_start`` says the text opens a line, where a few more characters
+    mean something: ``# no`` is a heading only there. Lines inside the text
+    are checked regardless.
+    """
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        # Escaped apart from the marker, which gets its own backslash.
+        match = _LINE_START_RE.match(line) if index or line_start else None
+        prefix = f"{match[0]}\\{line[match.end()]}" if match else ""
+        rest = line[match.end() + 1 :] if match else line
+        lines[index] = prefix + _TEXT_ESCAPE_RE.sub(r"\\\g<0>", rest)
+    return "\n".join(lines)
+
+
+def _inline(item: HtmlItem, *, line_start: bool = False) -> str:
     """Render one item in inline context."""
     if isinstance(item, Fragment):
-        return "".join(_inline(child) for child in item.children)
+        return _inline_nodes(item.children, line_start=line_start)
     if isinstance(item, Text):
-        return item.content
+        return _escape_text(item.content, line_start=line_start)
     if isinstance(item, Raw):
         return item.content
     if isinstance(item, Comment):
@@ -353,16 +405,18 @@ def _inline(item: HtmlItem) -> str:
     if tag in DROP_TAGS:
         return ""
     if tag in TRANSPARENT_TAGS:
-        return _inline_children(item)
+        return _inline_children(item, line_start=line_start)
     if tag in INLINE_WRAPPERS:
         before, after = INLINE_WRAPPERS[tag]
-        return f"{before}{_inline_children(item)}{after}"
+        # A wrapper that writes nothing leaves its text at the line's start.
+        inner = _inline_children(item, line_start=line_start and not before)
+        return f"{before}{inner}{after}"
     if tag == "a":
         text = _link_text(_inline_children(item))
         target = _link_target(item.attrs.get("href"), item.attrs.get("title"))
         return f"[{text}]({target})"
     if tag == "img":
-        alt = _link_text(str(item.attrs.get("alt") or ""))
+        alt = _link_text(_escape_text(str(item.attrs.get("alt") or "")))
         target = _link_target(item.attrs.get("src"), item.attrs.get("title"))
         return f"![{alt}]({target})"
     if tag == "br":
@@ -381,8 +435,19 @@ def _inline(item: HtmlItem) -> str:
     return str(item)
 
 
-def _inline_children(item: Tag) -> str:
-    return "".join(_inline(child) for child in item.children)
+def _inline_children(item: Tag, *, line_start: bool = False) -> str:
+    return _inline_nodes(item.children, line_start=line_start)
+
+
+def _inline_nodes(nodes: list[HtmlItem], *, line_start: bool = False) -> str:
+    """Render siblings in a row, tracking which of them open a line."""
+    parts: list[str] = []
+    for node in nodes:
+        part = _inline(node, line_start=line_start)
+        parts.append(part)
+        if part.strip(" \t"):
+            line_start = part.rstrip(" \t").endswith("\n")
+    return "".join(parts)
 
 
 def _link_target(url: Any, title: Any) -> str:
@@ -425,12 +490,14 @@ def _link_text(text: str) -> str:
     """
     depth = 0
     for match in _BRACKET_ESCAPE_RE.finditer(text):
-        depth += 1 if match[1] == "[" else -1
+        if match[2] is None:
+            continue  # already escaped
+        depth += 1 if match[2] == "[" else -1
         if depth < 0:
             break
     if depth == 0:
         return text
-    return _BRACKET_ESCAPE_RE.sub(r"\\\1", text)
+    return _BRACKET_ESCAPE_RE.sub(lambda m: m[1] or f"\\{m[2]}", text)
 
 
 def _list(tag: Tag) -> str:
@@ -522,7 +589,7 @@ def _table(tag: Tag) -> str:
     lines += ["| " + " | ".join(row) + " |" for row in data]
     table = "\n".join(lines)
     if caption is not None:
-        return f"{_inline_children(caption)}\n\n{table}"
+        return f"{_inline_children(caption, line_start=True)}\n\n{table}"
     return table
 
 
@@ -557,7 +624,8 @@ def _table_cell(cell: Tag) -> str:
             parts.append(_inline_children(child))
         else:
             parts.append(_inline(child))
-    text = "".join(parts).replace("\\\n", "<br>")
+    # An odd backslash ends a line; a pair of them is one the text had.
+    text = re.sub(r"(?<!\\)((?:\\\\)*)\\\n", r"\1<br>", "".join(parts))
     return " ".join(text.split()).replace("|", r"\|")
 
 

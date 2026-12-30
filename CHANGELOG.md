@@ -5,7 +5,19 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 
 ## Unreleased
 
+### Security
+
+- `to_markdown()` escapes text that Markdown would read as markup. Text such
+  as `&lt;img onerror=...&gt;` came out as a live tag, which ran if the
+  Markdown was rendered with HTML allowed, and `# no` became a heading.
+
 ### Changed
+
+- `contenteditable`, `draggable`, `spellcheck`, and `writingsuggestions`
+  render `True` and `False` as `"true"` and `"false"`. Bare `draggable` is not
+  draggable, and leaving `spellcheck` out does not turn it off.
+- An `async` component raises a `TypeError`. It used to render the coroutine's
+  `repr()`.
 
 - `DjangoDivTemplates` leaves names ending in `.html`, `.txt`, or `.xml` to
   the other engines. `render(request, "home.html")` used to import a
@@ -24,6 +36,10 @@ Versions are CalVer, `YYYY.M.N`: an unpadded month, and a micro that starts at
 - A `<script>` holding `<!--` and then `<script`, with no `-->` after them,
   raises on render. A browser ignores the closing tag of such a script and
   reads the rest of the page as code.
+- A component can name `csrf_token` as a parameter, or read it from its
+  context, without a context processor being configured.
+- A component that returns a list or a generator renders its items. It used
+  to render their `repr()`, as did dict views passed as children.
 - The type stub accepts `Raw(content=...)`, `Text(content=...)`,
   `Comment(content=...)`, and `Doctype()`, which used to require `type`, and
   elements as the first child of a class made by `tag_class()`.
