@@ -1142,3 +1142,9 @@ def test_script_that_closes_normally_still_renders(content):
 
 def test_style_has_no_such_state():
     assert str(Style("<!--<script>")) == "<style><!--<script></style>"
+
+
+def test_dict_views_flatten():
+    items = {"a": Li("x"), "b": Li("y")}
+    assert str(Ul(items.values())) == "<ul><li>x</li><li>y</li></ul>"
+    assert str(Div(items.keys())) == "<div>ab</div>"

@@ -118,10 +118,16 @@ That second case matters. Context processors add `request`, `user`, `perms`,
 and more to every render; without the filtering, adding one would break every
 component signature at once.
 
+When there is a request, `request` and `csrf_token` are always in the context,
+as they are with Django's own backends. [`csrf_input()`](#without-the-template-layer)
+builds the whole hidden field.
+
 A context is passed by name, so a required positional-only parameter
 (`def page(title, /)`) can never be filled and raises a `TypeError` that
 says so. A component that returns `None` renders as an empty string, the
-way a `None` child renders nothing.
+way a `None` child renders nothing, and one that returns a list or a generator
+renders its items side by side. An `async` component raises a `TypeError`:
+await what it needs in the view, and pass that in the context.
 
 ### Incremental adoption
 

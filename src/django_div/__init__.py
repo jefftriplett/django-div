@@ -15,7 +15,8 @@ Or parse one back out of markup, and get the same kind of tree::
 Text children are escaped. Void tags self-close. Attribute names are
 normalized (``class_`` -> ``class``, ``data_id`` -> ``data-id``), ``True``
 renders bare, and ``False``/``None`` drop the attribute entirely, except
-ARIA booleans render explicit "true"/"false" values.
+that ARIA attributes and the few HTML ones like ``draggable`` render booleans
+as explicit "true"/"false" values.
 """
 
 from __future__ import annotations
@@ -23,7 +24,14 @@ from __future__ import annotations
 import json
 import re
 import warnings
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import (
+    Callable,
+    ItemsView,
+    Iterable,
+    Iterator,
+    KeysView,
+    ValuesView,
+)
 from contextvars import ContextVar
 from functools import cache
 from html import escape
@@ -174,6 +182,13 @@ _BUILDING: ContextVar[bool] = ContextVar("django_div_building", default=False)
 
 #: A script start tag as the tokenizer sees one inside a script's comment.
 SCRIPT_START_RE = re.compile(r"<script[ \t\n\f\r/>]", re.IGNORECASE)
+
+#: Attributes that spell out "true" and "false", as aria-* does. Left bare
+#: or left out, each means something other than what the boolean said:
+#: ``draggable`` alone is not draggable, and no ``spellcheck`` is not off.
+_TRUE_FALSE_ATTRS = frozenset(
+    {"contenteditable", "draggable", "spellcheck", "writingsuggestions"}
+)
 
 #: Tag name -> generated class, for rebuilding a typed tree from a dump.
 TAG_CLASSES: dict[str, type[Tag]] = {}
@@ -393,7 +408,20 @@ def is_collection(value: Any) -> bool:
     ``__iter__``, and Django's lazy translation proxies have one, so
     ``Div(gettext_lazy("Hi"))`` would render one Text per character.
     """
-    return isinstance(value, (list, tuple, set, frozenset, Iterator, range))
+    return isinstance(
+        value,
+        (
+            list,
+            tuple,
+            set,
+            frozenset,
+            Iterator,
+            range,
+            KeysView,
+            ValuesView,
+            ItemsView,
+        ),
+    )
 
 
 def iter_children(children: Iterable[Any]) -> Iterator[HtmlItem]:
@@ -570,7 +598,9 @@ def render_attrs(attrs: dict[str, Any]) -> str:
     """Render an attribute dict, leading space included, or ``""`` if empty."""
     parts = []
     for name, value in attrs.items():
-        if name.startswith("aria-") and isinstance(value, bool):
+        if isinstance(value, bool) and (
+            name.startswith("aria-") or name.lower() in _TRUE_FALSE_ATTRS
+        ):
             value = "true" if value else "false"
         if value is False or value is None:
             continue
